@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS messages (
   branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
   sender TEXT NOT NULL CHECK (sender IN ('me','myself')),
   content TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
+  reply_to_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS annotations (
@@ -110,6 +111,11 @@ class InnerTalkDB {
     this.db = new SQL.Database(data);
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec(SCHEMA);
+    // Migration for databases created before message replies existed.
+    const cols = this.q("PRAGMA table_info(messages)").map(c => c.name);
+    if (!cols.includes('reply_to_id')) {
+      this.run('ALTER TABLE messages ADD COLUMN reply_to_id TEXT REFERENCES messages(id) ON DELETE SET NULL');
+    }
     this.seedDefaults();
     this.persist();
     return this;
@@ -293,16 +299,25 @@ class InnerTalkDB {
   }
 
   /* ---------------- messages ---------------- */
-  addMessage({ branchId, sender, content, attachments = [] }) {
+  addMessage({ branchId, sender, content, attachments = [], replyToId = null }) {
     const b = this.one('SELECT * FROM branches WHERE id=?', [branchId]);
     if (!b) throw new Error('الفرع غير موجود');
+    // A reply is a contextual reference inside the SAME branch — unlike a
+    // branch, it never leaves the current line.
+    let replyId = null;
+    if (replyToId) {
+      const orig = this.one('SELECT * FROM messages WHERE id=?', [replyToId]);
+      if (!orig) throw new Error('الرسالة الأصلية غير موجودة');
+      if (orig.branch_id !== branchId) throw new Error('لا يمكن الرد إلا على رسالة داخل نفس الخط');
+      replyId = orig.id;
+    }
     const text = (content || '').trim();
     const atts = Array.isArray(attachments) ? attachments : [];
     if (!text && atts.length === 0) throw new Error('الرسالة فارغة');
     const max = this.one('SELECT COALESCE(MAX(position),0) AS m FROM messages WHERE branch_id=?', [branchId]).m;
     const id = uid(), t = now();
-    this.run('INSERT INTO messages(id,branch_id,sender,content,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
-      [id, branchId, sender === 'myself' ? 'myself' : 'me', text, max + 1, t, t]);
+    this.run('INSERT INTO messages(id,branch_id,sender,content,position,reply_to_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
+      [id, branchId, sender === 'myself' ? 'myself' : 'me', text, max + 1, replyId, t, t]);
     for (const a of atts) {
       // Binary content lives in userData/attachments (managed by main process);
       // the DB stores only a safe stored_name reference.
@@ -441,7 +456,7 @@ class InnerTalkDB {
     ins('annotations', ['id','name','name_ar','color','icon','is_default','created_at'], data.annotations);
     ins('conversations', ['id','title','topic_id','is_journal','journal_date','created_at','updated_at'], data.conversations);
     ins('branches', ['id','conversation_id','parent_branch_id','origin_message_id','title','kind','preset','created_at'], data.branches);
-    ins('messages', ['id','branch_id','sender','content','position','created_at','updated_at'], data.messages);
+    ins('messages', ['id','branch_id','sender','content','position','reply_to_id','created_at','updated_at'], data.messages);
     ins('message_annotations', ['message_id','annotation_id'], data.messageAnnotations);
     ins('analysis_results', ['id','scope_type','scope_id','provider','content','created_at'], data.analysisResults);
     ins('journal_entries', ['date','conversation_id'], data.journalEntries);
