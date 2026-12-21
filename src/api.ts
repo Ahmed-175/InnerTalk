@@ -1,7 +1,8 @@
 export interface Topic { id: string; name: string; color: string; created_at: string }
 export interface Annotation {
   id: string; name: string; name_ar?: string | null; color: string;
-  icon?: string | null; is_default: number; isDefault?: boolean; created_at: string;
+  icon?: string | null; description?: string | null;
+  is_default: number; isDefault?: boolean; created_at: string;
 }
 export interface Attachment {
   id: string; message_id: string; kind: 'image' | 'pdf' | 'file';
@@ -74,8 +75,8 @@ export const api = {
   updateMessage: (a: { id: string; content?: string; sender?: 'me' | 'myself' }) => invoke<string>('updateMessage', a),
   deleteMessage: (id: string) => invoke<string>('deleteMessage', { id }),
   moveMessage: (id: string, direction: 'up' | 'down') => invoke<string>('moveMessage', { id, direction }),
-  createAnnotation: (a: { name: string; color?: string }) => invoke<string>('createAnnotation', a),
-  updateAnnotation: (a: { id: string; name?: string; color?: string; nameAr?: string }) => invoke<string>('updateAnnotation', a),
+  createAnnotation: (a: { name: string; color?: string; description?: string | null }) => invoke<string>('createAnnotation', a),
+  updateAnnotation: (a: { id: string; name?: string; color?: string; nameAr?: string; description?: string | null }) => invoke<string>('updateAnnotation', a),
   deleteAnnotation: (id: string) => invoke<string>('deleteAnnotation', { id }),
   toggleAnnotation: (messageId: string, annotationId: string) =>
     invoke<boolean>('toggleMessageAnnotation', { messageId, annotationId }),

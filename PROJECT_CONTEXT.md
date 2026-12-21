@@ -1,6 +1,6 @@
 # InnerTalk — Project Context
 
-_Last updated: Task 7 complete (message replies) — all 7 maintenance tasks done. Update after every task._
+_Last updated: Focused improvements — Fix 1 complete (annotation definitions). Update after every task._
 
 ## Product
 
@@ -26,7 +26,7 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 - `conversations` (title, topic_id, is_journal, journal_date UNIQUE)
 - `branches` — first-class: conversation_id, parent_branch_id, origin_message_id, kind (`main`|`branch`), preset. **Main Line can never be deleted; branch messages never touch the Main Line** (FK-scoped, test-enforced).
 - `messages` — branch_id, sender (`me`|`myself`), content, position per branch; `reply_to_id` added in Task 7.
-- `topics`, `annotations` + `message_annotations` (many-to-many), `analysis_results` (manual written analysis only), `journal_entries` (one conversation per date), `settings` (key/value).
+- `topics`, `annotations` (+ `description` — Arabic definition per default label, optional for custom labels; Fix 1) + `message_annotations` (many-to-many), `analysis_results` (manual written analysis only), `journal_entries` (one conversation per date), `settings` (key/value).
 - `attachments` — metadata only in DB; binary files live in `userData/attachments/` (Task 6).
 - 16 default annotations, **all with icons** in `public/chess/` (user artwork + hand-drawn SVGs in the same flat-circle style). `seedDefaults()` is idempotent: inserts missing defaults and backfills missing icons without overwriting user renames/recolors.
 
@@ -36,6 +36,7 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 |---|---|
 | Conversations / topics / journal / Main Line / nested branches / tree / breadcrumbs | ✅ Working |
 | Chess annotations (16, all iconned, multiple per message) | ✅ Working |
+| Annotation definitions (Arabic, in menu + cards; custom optional descriptions) | ✅ Fix 1 |
 | Manual written analysis (saved independently) | ✅ Working |
 | AI analysis | ❌ Removed in Task 1 — no AI code, buttons, settings, or network calls; legacy `ai_*` settings purged on init |
 | Sidebar collapse | ✅ Task 4 |
@@ -59,3 +60,7 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 - **Task 5 — Message presentation redesign:** ✅ Done. Messages are now cards in a flex `.thread` (gap 16px, no borders/bubble tails): Me (أنا) right-aligned in RTL (left in LTR rules inverted so Me stays right) with `--olive-soft` background; Myself (ذاتي — label renamed from نفسي to match product terms) opposite side with `--bg-soft`. CSS-only change in `styles.css` + thread wrapper in `Conversation.tsx`. Tests: 18/18 pass; build + screenshots (both alignments) verified.
 - **Task 6 — Attachments + Markdown/code:** ✅ Done. Attachments: pick via OS dialog in main (`pickAttachments`), copied to `userData/attachments/<uuid><ext>`; DB `attachments` table stores metadata only (FK cascade); served via privileged `attach://` protocol (basename-sanitized); image preview + fullscreen viewer, PDF embed viewer + open-externally, file cards; orphan files pruned at startup; `clearAll` wipes files; empty-text messages allowed only with attachments; path-traversal stripped (tested). Markdown/code: `MessageBody.tsx` (marked + DOMPurify + highlight.js core with js/ts/python/go/java/c/cpp/sql/xml/css/json/bash + aliases + auto-detect, github-dark theme, monospace, language label, copy button added post-sanitize; LTR code inside RTL messages). Tests: 20/20 (attachment persistence/cascade/export, traversal); build + screenshots verified (code block, image preview, attach button). Bug found by screenshot: `attach://` URL name extraction (host vs path) — fixed with segment filtering.
 - **Task 7 — Message replies:** ✅ Done. `messages.reply_to_id` (FK `ON DELETE SET NULL`, added to fresh schema + `ALTER TABLE` migration for old DBs) references a message in the **same branch** (cross-branch replies rejected in `addMessage`). UI: Reply action sets a composer quote bar (cancel with ×); sent message shows a clickable quote block (sender + excerpt) that scrolls to and flashes the original (`#msg-<id>`, `.message.flash`). Distinct from branches: replies create no branch and stay in the current line (tested). Tests: 22/22 (persistence, same-branch rule, deletion nulls reference, old-DB migration); screenshot verified.
+
+## Focused improvements (round 2)
+
+- **Fix 1 — Annotation definitions:** ✅ Done. Every default label gained a short Arabic definition (`desc` in `DEFAULT_ANNOTATIONS`, `electron/db.cjs`) explaining it in personal-thinking terms for non-chess users; stored in new `annotations.description` column (fresh schema + `ALTER TABLE` migration; `seedDefaults()` backfills missing definitions without touching user renames/recolors). Definitions display inside the selection menu (`.ann-opt-desc`, also as `title` tooltip) and on management cards; custom annotations accept an optional user description at create/edit and persist it. No labels renamed/removed, icons untouched. Tests: 24/24 (all 16 defaults defined+iconned, custom description CRUD across reopen, old-DB migration backfill); screenshots verified (cards + menu).

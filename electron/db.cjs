@@ -12,22 +12,22 @@ const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 
 const DEFAULT_ANNOTATIONS = [
-  { key: 'brilliant',   name: 'Brilliant',   nameAr: 'رائع',      color: '#2a9d8f', icon: 'chess/brilliant.webp' },
-  { key: 'great',       name: 'Great',       nameAr: 'عظيم',      color: '#7ba0c4', icon: 'chess/great.gif' },
-  { key: 'best',        name: 'Best',        nameAr: 'الأفضل',    color: '#7cb342', icon: 'chess/best.webp' },
-  { key: 'excellent',   name: 'Excellent',   nameAr: 'ممتاز',     color: '#43a37c', icon: 'chess/excellent.svg' },
-  { key: 'good',        name: 'Good',        nameAr: 'جيد',       color: '#7fb069', icon: 'chess/good.svg' },
-  { key: 'book',        name: 'Book Move',   nameAr: 'نقلة نظرية', color: '#a0815c', icon: 'chess/book.webp' },
-  { key: 'interesting', name: 'Interesting', nameAr: 'مثير للاهتمام', color: '#7d8aa0', icon: 'chess/interesting.svg' },
-  { key: 'important',   name: 'Important',   nameAr: 'مهم',       color: '#bd8438', icon: 'chess/important.svg' },
-  { key: 'inaccuracy',  name: 'Inaccuracy',  nameAr: 'عدم دقة',   color: '#e8b93e', icon: 'chess/inaccuracy.webp' },
-  { key: 'mistake',     name: 'Mistake',     nameAr: 'خطأ',       color: '#f2a154', icon: 'chess/mistake.webp' },
-  { key: 'missed',      name: 'Missed Move', nameAr: 'فرصة ضائعة', color: '#e07a5f', icon: 'chess/missed.webp' },
-  { key: 'blunder',     name: 'Blunder',     nameAr: 'خطأ جسيم',  color: '#d64541', icon: 'chess/blunder.webp' },
-  { key: 'question',    name: 'Question',    nameAr: 'سؤال',      color: '#6d7f9e', icon: 'chess/question.svg' },
-  { key: 'contradiction', name: 'Contradiction', nameAr: 'تناقض', color: '#9e5b72', icon: 'chess/contradiction.svg' },
-  { key: 'unclear',     name: 'Unclear',     nameAr: 'غير واضح',  color: '#8d8578', icon: 'chess/unclear.svg' },
-  { key: 'to-explore',  name: 'To Explore',  nameAr: 'للاستكشاف', color: '#4f7a7d', icon: 'chess/explore.svg' },
+  { key: 'brilliant',   name: 'Brilliant',   nameAr: 'رائع',      color: '#2a9d8f', icon: 'chess/brilliant.webp', desc: 'لحظة إلهام نادرة: فكرة ذكية تقلب طريقة نظرك للموضوع كليًا' },
+  { key: 'great',       name: 'Great',       nameAr: 'عظيم',      color: '#7ba0c4', icon: 'chess/great.gif', desc: 'فكرة قوية ومُحكمة ترفع مستوى التفكير بوضوح' },
+  { key: 'best',        name: 'Best',        nameAr: 'الأفضل',    color: '#7cb342', icon: 'chess/best.webp', desc: 'أقوى اختيار ممكن في هذا الموضع — الفكرة الأصوب بين البدائل' },
+  { key: 'excellent',   name: 'Excellent',   nameAr: 'ممتاز',     color: '#43a37c', icon: 'chess/excellent.svg', desc: 'فكرة ممتازة وصائبة، تقترب من الأفضل الممكن' },
+  { key: 'good',        name: 'Good',        nameAr: 'جيد',       color: '#7fb069', icon: 'chess/good.svg', desc: 'فكرة سليمة ومعقولة تحافظ على الاتجاه الصحيح دون تميّز خاص' },
+  { key: 'book',        name: 'Book Move',   nameAr: 'نقلة نظرية', color: '#a0815c', icon: 'chess/book.webp', desc: 'فكرة معروفة ومجرّبة وسليمة — لست أول من يفكر هكذا' },
+  { key: 'interesting', name: 'Interesting', nameAr: 'مثير للاهتمام', color: '#7d8aa0', icon: 'chess/interesting.svg', desc: 'فكرة تستحق التوقف عندها والتأمل، دون حكم نهائي عليها بعد' },
+  { key: 'important',   name: 'Important',   nameAr: 'مهم',       color: '#bd8438', icon: 'chess/important.svg', desc: 'نقطة جوهرية: لو تغيّرت لتغيّرت الصورة كلها' },
+  { key: 'inaccuracy',  name: 'Inaccuracy',  nameAr: 'عدم دقة',   color: '#e8b93e', icon: 'chess/inaccuracy.webp', desc: 'في الاتجاه الصحيح، لكن فيها غموض أو نقص يحتاج ضبطًا' },
+  { key: 'mistake',     name: 'Mistake',     nameAr: 'خطأ',       color: '#f2a154', icon: 'chess/mistake.webp', desc: 'فكرة خاطئة بوضوح، لكنها مفهومة ومتوقعة' },
+  { key: 'missed',      name: 'Missed Move', nameAr: 'فرصة ضائعة', color: '#e07a5f', icon: 'chess/missed.webp', desc: 'كان هناك خيار أفضل بكثير وفُوّت دون ملاحظته' },
+  { key: 'blunder',     name: 'Blunder',     nameAr: 'خطأ جسيم',  color: '#d64541', icon: 'chess/blunder.webp', desc: 'زلة كبيرة تناقض ما تعرفه حقًا وتُضعف الفكرة كلها' },
+  { key: 'question',    name: 'Question',    nameAr: 'سؤال',      color: '#6d7f9e', icon: 'chess/question.svg', desc: 'نقطة تحتاج إجابة، أو ادعاء لم يُبرهَن عليه بعد' },
+  { key: 'contradiction', name: 'Contradiction', nameAr: 'تناقض', color: '#9e5b72', icon: 'chess/contradiction.svg', desc: 'فكرتان هنا لا تتفقان معًا — واحدة منهما تحتاج مراجعة' },
+  { key: 'unclear',     name: 'Unclear',     nameAr: 'غير واضح',  color: '#8d8578', icon: 'chess/unclear.svg', desc: 'الكلام غامض؛ المعنى نفسه غير مستقر بعد' },
+  { key: 'to-explore',  name: 'To Explore',  nameAr: 'للاستكشاف', color: '#4f7a7d', icon: 'chess/explore.svg', desc: 'موضوع يستحق البحث والتعمق فيه لاحقًا' },
 ];
 
 const SCHEMA = `
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE TABLE IF NOT EXISTS annotations (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT, color TEXT NOT NULL DEFAULT '#6b7250',
-  icon TEXT, is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+  icon TEXT, description TEXT, is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS message_annotations (
   message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -116,6 +116,11 @@ class InnerTalkDB {
     if (!cols.includes('reply_to_id')) {
       this.run('ALTER TABLE messages ADD COLUMN reply_to_id TEXT REFERENCES messages(id) ON DELETE SET NULL');
     }
+    // Migration for databases created before annotation definitions existed.
+    const annCols = this.q("PRAGMA table_info(annotations)").map(c => c.name);
+    if (!annCols.includes('description')) {
+      this.run('ALTER TABLE annotations ADD COLUMN description TEXT');
+    }
     this.seedDefaults();
     this.persist();
     return this;
@@ -161,10 +166,11 @@ class InnerTalkDB {
       const id = `ann-${a.key}`;
       const existing = this.one('SELECT * FROM annotations WHERE id=?', [id]);
       if (!existing) {
-        this.run('INSERT INTO annotations(id,name,name_ar,color,icon,is_default,created_at) VALUES(?,?,?,?,?,1,?)',
-          [id, a.name, a.nameAr, a.color, a.icon, t]);
-      } else if (!existing.icon && a.icon) {
-        this.run('UPDATE annotations SET icon=? WHERE id=?', [a.icon, id]);
+        this.run('INSERT INTO annotations(id,name,name_ar,color,icon,description,is_default,created_at) VALUES(?,?,?,?,?,?,1,?)',
+          [id, a.name, a.nameAr, a.color, a.icon, a.desc, t]);
+      } else {
+        if (!existing.icon && a.icon) this.run('UPDATE annotations SET icon=? WHERE id=?', [a.icon, id]);
+        if (!existing.description && a.desc) this.run('UPDATE annotations SET description=? WHERE id=?', [a.desc, id]);
       }
     }
     const defaultTopics = ['فلسفة', 'تطوير الذات', 'الجامعة', 'العلاقات', 'علم النفس', 'خطط مستقبلية', 'أفكار عابرة'];
@@ -356,17 +362,19 @@ class InnerTalkDB {
   }
 
   /* ---------------- annotations ---------------- */
-  createAnnotation({ name, color = '#6b7250', icon = null }) {
+  createAnnotation({ name, color = '#6b7250', icon = null, description = null }) {
     const id = uid();
-    this.run('INSERT INTO annotations(id,name,name_ar,color,icon,is_default,created_at) VALUES(?,?,?,?,?,0,?)',
-      [id, name.trim(), null, color, icon, now()]);
+    const desc = description && String(description).trim() ? String(description).trim() : null;
+    this.run('INSERT INTO annotations(id,name,name_ar,color,icon,description,is_default,created_at) VALUES(?,?,?,?,?,?,0,?)',
+      [id, name.trim(), null, color, icon, desc, now()]);
     this.persist(); return id;
   }
-  updateAnnotation({ id, name, color, nameAr }) {
+  updateAnnotation({ id, name, color, nameAr, description }) {
     const a = this.one('SELECT * FROM annotations WHERE id=?', [id]);
     if (!a) throw new Error('التصنيف غير موجود');
-    this.run('UPDATE annotations SET name=?, color=?, name_ar=? WHERE id=?',
-      [name ?? a.name, color ?? a.color, nameAr !== undefined ? nameAr : a.name_ar, id]);
+    this.run('UPDATE annotations SET name=?, color=?, name_ar=?, description=? WHERE id=?',
+      [name ?? a.name, color ?? a.color, nameAr !== undefined ? nameAr : a.name_ar,
+       description !== undefined ? (description && String(description).trim() ? String(description).trim() : null) : a.description, id]);
     this.persist(); return id;
   }
   deleteAnnotation({ id }) { this.run('DELETE FROM annotations WHERE id=?', [id]); this.persist(); return id; }
@@ -453,7 +461,7 @@ class InnerTalkDB {
       }
     };
     ins('topics', ['id','name','color','created_at'], data.topics);
-    ins('annotations', ['id','name','name_ar','color','icon','is_default','created_at'], data.annotations);
+    ins('annotations', ['id','name','name_ar','color','icon','description','is_default','created_at'], data.annotations);
     ins('conversations', ['id','title','topic_id','is_journal','journal_date','created_at','updated_at'], data.conversations);
     ins('branches', ['id','conversation_id','parent_branch_id','origin_message_id','title','kind','preset','created_at'], data.branches);
     ins('messages', ['id','branch_id','sender','content','position','reply_to_id','created_at','updated_at'], data.messages);

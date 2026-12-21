@@ -513,9 +513,11 @@ function JournalView(p: { en: boolean; data: Bootstrap; openJournalDate: (d: str
 function AnnotationsView(p: { en: boolean; data: Bootstrap; refresh: () => Promise<void>; toast: (m: string) => void }) {
   const { en } = p;
   const [name, setName] = useState('');
+  const [desc, setDesc] = useState('');
   const [color, setColor] = useState('#66704c');
   const [editing, setEditing] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [editDesc, setEditDesc] = useState('');
   const [editColor, setEditColor] = useState('#66704c');
   const usage = useMemo(() => {
     const m = new Map<string, number>();
@@ -535,10 +537,12 @@ function AnnotationsView(p: { en: boolean; data: Bootstrap; refresh: () => Promi
 
       <div className="inline-form" style={{ marginTop: 28 }}>
         <input className="input" dir="auto" style={{ flex: '2 1 260px' }} value={name} onChange={e => setName(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && name.trim()) void api.createAnnotation({ name: name.trim(), color }).then(() => { setName(''); return p.refresh(); }); }}
+          onKeyDown={e => { if (e.key === 'Enter' && name.trim()) void api.createAnnotation({ name: name.trim(), color, description: desc.trim() || null }).then(() => { setName(''); setDesc(''); return p.refresh(); }); }}
           placeholder={en ? 'New label name…' : 'اسم تصنيف جديد…'} />
+        <input className="input" dir="auto" style={{ flex: '2 1 260px' }} value={desc} onChange={e => setDesc(e.target.value)}
+          placeholder={en ? 'Optional description…' : 'وصف اختياري…'} />
         <input type="color" value={color} onChange={e => setColor(e.target.value)} aria-label={en ? 'Color' : 'اللون'} />
-        <button className="btn primary" disabled={!name.trim()} onClick={async () => { await api.createAnnotation({ name: name.trim(), color }); setName(''); await p.refresh(); }}>
+        <button className="btn primary" disabled={!name.trim()} onClick={async () => { await api.createAnnotation({ name: name.trim(), color, description: desc.trim() || null }); setName(''); setDesc(''); await p.refresh(); }}>
           {en ? 'Add label' : 'إضافة تصنيف'}
         </button>
       </div>
@@ -554,13 +558,16 @@ function AnnotationsView(p: { en: boolean; data: Bootstrap; refresh: () => Promi
                 {en && a.name_ar && <div className="nm-ar">{a.name_ar}</div>}
               </span>
             </div>
+            {a.description && <div className="desc" dir="auto">{a.description}</div>}
             <div className="cnt">{usage.get(a.id) || 0} {en ? 'message(s) labeled' : 'رسالة مُصنّفة'} · {a.is_default || a.isDefault ? (en ? 'default' : 'افتراضي') : (en ? 'custom' : 'مخصص')}</div>
             {editing === a.id ? (
               <div style={{ marginTop: 12 }}>
                 <input className="input" dir="auto" value={editName} onChange={e => setEditName(e.target.value)} style={{ marginBottom: 8 }} />
+                <input className="input" dir="auto" value={editDesc} onChange={e => setEditDesc(e.target.value)} style={{ marginBottom: 8 }}
+                  placeholder={en ? 'Description (optional)' : 'الوصف (اختياري)'} />
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <input type="color" value={editColor} onChange={e => setEditColor(e.target.value)} />
-                  <button className="btn small primary" onClick={async () => { await api.updateAnnotation({ id: a.id, name: editName.trim() || a.name, color: editColor }); setEditing(null); await p.refresh(); }}>
+                  <button className="btn small primary" onClick={async () => { await api.updateAnnotation({ id: a.id, name: editName.trim() || a.name, color: editColor, description: editDesc }); setEditing(null); await p.refresh(); }}>
                     {en ? 'Save' : 'حفظ'}
                   </button>
                   <button className="btn small" onClick={() => setEditing(null)}>{en ? 'Cancel' : 'إلغاء'}</button>
@@ -568,7 +575,7 @@ function AnnotationsView(p: { en: boolean; data: Bootstrap; refresh: () => Promi
               </div>
             ) : (
               <div className="acts">
-                <button className="btn small" onClick={() => { setEditing(a.id); setEditName(en ? a.name : a.name_ar || a.name); setEditColor(a.color); }}>
+                <button className="btn small" onClick={() => { setEditing(a.id); setEditName(en ? a.name : a.name_ar || a.name); setEditDesc(a.description || ''); setEditColor(a.color); }}>
                   {en ? 'Rename / recolor' : 'إعادة تسمية وتغيير اللون'}
                 </button>
                 <button className="btn small ghost danger" onClick={async () => {
