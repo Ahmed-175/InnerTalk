@@ -36,6 +36,22 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [showAnalysisForm, setShowAnalysisForm] = useState(false);
   const [analysisText, setAnalysisText] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
+  const annPopRef = useRef<HTMLDivElement>(null);
+
+  // Close the annotation popover on outside click or Escape.
+  useEffect(() => {
+    if (!annFor) return;
+    const onDown = (e: MouseEvent) => {
+      if (annPopRef.current && !annPopRef.current.contains(e.target as Node)) setAnnFor(null);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setAnnFor(null); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [annFor]);
 
   useEffect(() => { setTitle(conv.title); }, [conv.id, conv.title]);
   useEffect(() => {
@@ -246,7 +262,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                 )}
 
                 <div className="msg-actions">
-                  <button onClick={() => setAnnFor(annFor === m.id ? null : m.id)}>{en ? 'Label' : 'تصنيف'}</button>
+                  <button onMouseDown={e => e.stopPropagation()} onClick={() => setAnnFor(annFor === m.id ? null : m.id)}>{en ? 'Label' : 'تصنيف'}</button>
                   <button onClick={() => { setBranchFrom(m); setPreset('why-right'); }}>{en ? 'Branch ↳' : 'فرع ↳'}</button>
                   <button onClick={() => { setEditing(m.id); setEditText(m.content); }}>{en ? 'Edit' : 'تعديل'}</button>
                   <button onClick={async () => { await api.moveMessage(m.id, 'up'); await refresh(); }} title={en ? 'Move up' : 'نقل لأعلى'}>↑</button>
@@ -259,13 +275,14 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                 </div>
 
                 {annFor === m.id && (
-                  <div className="ann-pop">
-                    <h4>{en ? 'Labels — several allowed' : 'التصنيفات — يمكن اختيار أكثر من واحد'}</h4>
+                  <div className="ann-pop" ref={annPopRef} onMouseDown={e => e.stopPropagation()}>
+                    <h4>{en ? 'Labels — several allowed; tap again to remove' : 'التصنيفات — يمكن اختيار أكثر من واحد؛ انقر مجددًا للإزالة'}</h4>
                     {data.annotations.map(a => {
                       const on = m.annotationIds.includes(a.id);
                       return (
                         <button key={a.id} className={`ann-opt ${on ? 'on' : ''}`}
-                          onClick={async () => { await api.toggleAnnotation(m.id, a.id); await refresh(); }}>
+                          title={on ? (en ? 'Remove this label' : 'إزالة هذا التصنيف') : (en ? 'Add this label' : 'إضافة هذا التصنيف')}
+                          onClick={async () => { await api.toggleAnnotation(m.id, a.id); await refresh(); setAnnFor(null); }}>
                           {a.icon ? <img src={`./${a.icon}`} alt="" /> : <span className="swatch" style={{ background: a.color }} />}
                           {en ? a.name : a.name_ar || a.name}
                           {on && <span className="check">✓</span>}
