@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { computeAnnotationMenuPosition, type AnnMenuPosition } from './annPos.mjs';
 import { api, excerpt, fmtDate, type Attachment, type Bootstrap, type Branch, type Conversation as Conv, type Message, type PendingAttachment } from './api';
@@ -45,6 +45,8 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const [viewer, setViewer] = useState<Attachment | null>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; m: Message } | null>(null);
+  const ctxRef = useRef<HTMLDivElement>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const annPopRef = useRef<HTMLDivElement>(null);
@@ -107,6 +109,48 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annFor]);
+
+  // Right-click context menu: open near cursor, clamped in-window; refines
+  // position once its real height is known.
+  const openCtxMenu = (e: ReactMouseEvent, m: Message) => {
+    if (editing === m.id) return; // keep the native menu while editing
+    e.preventDefault();
+    const W = 248, H = 330, pad = 8;
+    const x = Math.max(pad, Math.min(e.clientX, window.innerWidth - W - pad));
+    const y = Math.max(pad, Math.min(e.clientY, window.innerHeight - H - pad));
+    setCtxMenu({ x, y, m });
+  };
+  useLayoutEffect(() => {
+    if (!ctxMenu || !ctxRef.current) return;
+    const r = ctxRef.current.getBoundingClientRect();
+    const pad = 8;
+    const x = Math.max(pad, Math.min(ctxMenu.x, window.innerWidth - r.width - pad));
+    const y = Math.max(pad, Math.min(ctxMenu.y, window.innerHeight - r.height - pad));
+    if (x !== ctxMenu.x || y !== ctxMenu.y) setCtxMenu({ ...ctxMenu, x, y });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctxMenu?.m.id]);
+
+  // Close the context menu on outside click, Escape, scroll, blur, resize.
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (ctxRef.current && !ctxRef.current.contains(e.target as Node)) setCtxMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setCtxMenu(null); };
+    const onScroll = () => setCtxMenu(null);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('blur', onScroll);
+    window.addEventListener('resize', onScroll);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('blur', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [ctxMenu]);
 
   // Close the annotation popover on outside click or Escape.
   useEffect(() => {
@@ -311,7 +355,8 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
 
             <div className="thread">
             {branch.messages.map(m => (
-              <article key={m.id} id={`msg-${m.id}`} className={`message ${m.sender} ${flashId === m.id ? 'flash' : ''}`}>
+              <article key={m.id} id={`msg-${m.id}`} className={`message ${m.sender} ${flashId === m.id ? 'flash' : ''}`}
+                onContextMenu={e => openCtxMenu(e, m)}>
                 <div className="msg-head">
                   <span className={`sender ${m.sender}`}>{m.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'}</span>
                   <span className="msg-time">{new Date(m.created_at).toLocaleString(en ? 'en-US' : 'ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
@@ -387,20 +432,6 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                     )}
                   </>
                 )}
-
-                <div className="msg-actions">
-                  <button onMouseDown={e => e.stopPropagation()} onClick={() => openAnnFor(m)}>{en ? 'Label' : 'تصنيف'}</button>
-                  <button onClick={() => setReplyTo(m)}>{en ? 'Reply' : 'ردّ'}</button>
-                  <button onClick={() => { setBranchFrom(m); setPreset('why-right'); }}>{en ? 'Branch ↳' : 'فرع ↳'}</button>
-                  <button onClick={() => { setEditing(m.id); setEditText(m.content); }}>{en ? 'Edit' : 'تعديل'}</button>
-                  <button onClick={async () => { await api.moveMessage(m.id, 'up'); await refresh(); }} title={en ? 'Move up' : 'نقل لأعلى'}>↑</button>
-                  <button onClick={async () => { await api.moveMessage(m.id, 'down'); await refresh(); }} title={en ? 'Move down' : 'نقل لأسفل'}>↓</button>
-                  <button className="danger" onClick={async () => {
-                    if (window.confirm(en ? 'Delete this message? Branches from it will keep their content.' : 'حذف هذه الرسالة؟ ستبقى الفروع المنبثقة منها كما هي.')) {
-                      await api.deleteMessage(m.id); await refresh();
-                    }
-                  }}>{en ? 'Delete' : 'حذف'}</button>
-                </div>
 
                 {annFor === m.id && createPortal(
                   <div className="ann-pop" ref={annPopRef} onMouseDown={e => e.stopPropagation()}
@@ -532,6 +563,39 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
           {en ? 'Branch tree' : 'شجرة الفروع'}
         </button>
       )}
+
+      {ctxMenu && createPortal(
+        <div className="ctx-menu" ref={ctxRef} style={{ top: ctxMenu.y, left: ctxMenu.x }}
+          onMouseDown={e => e.stopPropagation()} onContextMenu={e => e.preventDefault()}>
+          <button className="ctx-item" onClick={() => { const m = ctxMenu.m; setCtxMenu(null); openAnnFor(m); }}>
+            <span className="ctx-ico">♞</span><span>{en ? 'Label' : 'تصنيف'}</span>
+          </button>
+          <button className="ctx-item" onClick={() => { setReplyTo(ctxMenu.m); setCtxMenu(null); }}>
+            <span className="ctx-ico">↩</span><span>{en ? 'Reply' : 'ردّ'}</span>
+          </button>
+          <button className="ctx-item" onClick={() => { setBranchFrom(ctxMenu.m); setPreset('why-right'); setCtxMenu(null); }}>
+            <span className="ctx-ico">↳</span><span>{en ? 'Branch from here' : 'فرع من هنا'}</span>
+          </button>
+          <button className="ctx-item" onClick={() => { setEditing(ctxMenu.m.id); setEditText(ctxMenu.m.content); setCtxMenu(null); }}>
+            <span className="ctx-ico">✎</span><span>{en ? 'Edit' : 'تعديل'}</span>
+          </button>
+          <div className="ctx-sep" />
+          <button className="ctx-item" onClick={async () => { const id = ctxMenu.m.id; setCtxMenu(null); await api.moveMessage(id, 'up'); await refresh(); }}>
+            <span className="ctx-ico">↑</span><span>{en ? 'Move up' : 'نقل لأعلى'}</span>
+          </button>
+          <button className="ctx-item" onClick={async () => { const id = ctxMenu.m.id; setCtxMenu(null); await api.moveMessage(id, 'down'); await refresh(); }}>
+            <span className="ctx-ico">↓</span><span>{en ? 'Move down' : 'نقل لأسفل'}</span>
+          </button>
+          <div className="ctx-sep" />
+          <button className="ctx-item danger" onClick={async () => {
+            const m = ctxMenu.m; setCtxMenu(null);
+            if (window.confirm(en ? 'Delete this message? Branches from it will keep their content.' : 'حذف هذه الرسالة؟ ستبقى الفروع المنبثقة منها كما هي.')) {
+              await api.deleteMessage(m.id); await refresh();
+            }
+          }}>
+            <span className="ctx-ico">✕</span><span>{en ? 'Delete' : 'حذف'}</span>
+          </button>
+        </div>, document.body)}
 
       {viewer && (
         <div className="modal-back" onClick={() => setViewer(null)}>
