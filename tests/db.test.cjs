@@ -220,6 +220,37 @@ test('legacy AI settings are purged on init', async () => {
   assert.equal(boot(db).settings.ai_endpoint, undefined);
 });
 
+test('new conversation: without topic persists after reopen and is not a journal entry', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 't.sqlite');
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const id = db.createConversation({ title: 'محادثة مستقلة', topicId: null });
+  const j = db.getOrCreateJournal({ date: '2026-12-21' });
+  assert.notEqual(id, j);
+
+  const db2 = new InnerTalkDB(file);
+  await db2.init();
+  const c = conv(db2, id);
+  assert.ok(c, 'conversation still exists after reopen');
+  assert.equal(c.title, 'محادثة مستقلة');
+  assert.equal(c.topic_id, null);
+  assert.ok(!c.is_journal, 'regular conversation is separate from the journal');
+  assert.equal(mainOf(c).kind, 'main');
+});
+
+test('new conversation: with topic keeps its topic after reopen', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 't.sqlite');
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const topicId = boot(db).topics[0].id;
+  const id = db.createConversation({ title: 'موضوعية', topicId });
+  const db2 = new InnerTalkDB(file);
+  await db2.init();
+  assert.equal(conv(db2, id).topic_id, topicId);
+});
+
 test('clearAll wipes user data but reseeds defaults', async () => {
   const db = await freshDb();
   db.createConversation({ title: 'سيمسح' });
