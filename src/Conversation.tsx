@@ -221,10 +221,11 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
               </div>
             )}
 
+            <div className="thread">
             {branch.messages.map(m => (
               <article key={m.id} className={`message ${m.sender}`}>
                 <div className="msg-head">
-                  <span className={`sender ${m.sender}`}>{m.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'نفسي'}</span>
+                  <span className={`sender ${m.sender}`}>{m.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'}</span>
                   <span className="msg-time">{new Date(m.created_at).toLocaleString(en ? 'en-US' : 'ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
                   <span className="msg-anns">
                     {m.annotationIds.map(aid => {
@@ -301,6 +302,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                 ))}
               </article>
             ))}
+            </div>
 
             <div ref={endRef} />
 
@@ -348,7 +350,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
           <div className="composer-inner">
             <div className="sender-toggle" role="tablist">
               <button className={sender === 'me' ? 'on-me' : ''} onClick={() => setSender('me')}>{en ? 'Me — I write' : 'أنا — أكتب'}</button>
-              <button className={sender === 'myself' ? 'on-myself' : ''} onClick={() => setSender('myself')}>{en ? 'Myself — I respond' : 'نفسي — أردّ'}</button>
+              <button className={sender === 'myself' ? 'on-myself' : ''} onClick={() => setSender('myself')}>{en ? 'Myself — I respond' : 'ذاتي — أردّ'}</button>
             </div>
             <textarea
               dir="auto" value={draft} onChange={e => setDraft(e.target.value)}

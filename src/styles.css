@@ -229,9 +229,19 @@ input[type='range'] { accent-color: var(--olive); }
 .thread-head h2 { font-size: 24px; font-weight: 700; }
 .thread-head .kind { font-size: 13px; color: var(--olive); font-weight: 600; letter-spacing: .02em; }
 
-.message { position: relative; padding: 20px 4px 18px; border-bottom: 1px solid var(--line); }
-.message:hover { background: var(--bg-soft); }
-.message.myself { padding-inline-start: 44px; }
+.thread { display: flex; flex-direction: column; gap: 16px; margin-top: 26px; }
+.message {
+  position: relative; max-width: 82%;
+  padding: 18px 24px 20px; border: none; border-radius: 14px;
+}
+/* Me (أنا) sits on the reading-start side in RTL (right); Myself (ذاتي) opposite.
+   In LTR the sides swap so Me stays on the right. */
+[dir='rtl'] .message.me { align-self: flex-start; background: var(--olive-soft); }
+[dir='rtl'] .message.myself { align-self: flex-end; background: var(--bg-soft); }
+[dir='ltr'] .message.me { align-self: flex-end; background: var(--olive-soft); }
+[dir='ltr'] .message.myself { align-self: flex-start; background: var(--bg-soft); }
+.message:hover { filter: brightness(.98); }
+[data-theme='dark'] .message:hover { filter: brightness(1.06); }
 .msg-head { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; flex-wrap: wrap; }
 .sender { font-size: 13.5px; font-weight: 700; letter-spacing: .03em; }
 .sender.me { color: var(--olive-deep); }
