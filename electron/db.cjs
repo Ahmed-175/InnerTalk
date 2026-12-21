@@ -72,9 +72,18 @@ CREATE TABLE IF NOT EXISTS journal_entries (
   date TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS attachments (
+  id TEXT PRIMARY KEY,
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'file',
+  filename TEXT NOT NULL, stored_name TEXT NOT NULL,
+  mime TEXT NOT NULL DEFAULT 'application/octet-stream', size_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_messages_branch ON messages(branch_id, position);
 CREATE INDEX IF NOT EXISTS idx_branches_conv ON branches(conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_analysis_scope ON analysis_results(scope_type, scope_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id, created_at);
 `;
 
 class InnerTalkDB {
@@ -174,7 +183,12 @@ class InnerTalkDB {
       if (!byMessage.has(l.message_id)) byMessage.set(l.message_id, []);
       byMessage.get(l.message_id).push(l.annotation_id);
     }
-    const msgMap = new Map(messages.map(m => [m.id, { ...m, annotationIds: byMessage.get(m.id) || [] }]));
+    const attByMessage = new Map();
+    for (const a of this.q('SELECT * FROM attachments ORDER BY created_at')) {
+      if (!attByMessage.has(a.message_id)) attByMessage.set(a.message_id, []);
+      attByMessage.get(a.message_id).push(a);
+    }
+    const msgMap = new Map(messages.map(m => [m.id, { ...m, annotationIds: byMessage.get(m.id) || [], attachments: attByMessage.get(m.id) || [] }]));
     const branchMap = new Map(branches.map(b => [b.id, { ...b, messages: [] }]));
     for (const m of messages) {
       const b = branchMap.get(m.branch_id);
@@ -191,6 +205,7 @@ class InnerTalkDB {
       topics, annotations, conversations: convs, settings,
       journalEntries: this.q('SELECT * FROM journal_entries ORDER BY date DESC'),
       analysis: this.q('SELECT * FROM analysis_results ORDER BY created_at DESC'),
+      attachments: this.q('SELECT * FROM attachments ORDER BY created_at'),
     };
   }
 
@@ -278,14 +293,24 @@ class InnerTalkDB {
   }
 
   /* ---------------- messages ---------------- */
-  addMessage({ branchId, sender, content }) {
+  addMessage({ branchId, sender, content, attachments = [] }) {
     const b = this.one('SELECT * FROM branches WHERE id=?', [branchId]);
     if (!b) throw new Error('الفرع غير موجود');
-    if (!content || !content.trim()) throw new Error('الرسالة فارغة');
+    const text = (content || '').trim();
+    const atts = Array.isArray(attachments) ? attachments : [];
+    if (!text && atts.length === 0) throw new Error('الرسالة فارغة');
     const max = this.one('SELECT COALESCE(MAX(position),0) AS m FROM messages WHERE branch_id=?', [branchId]).m;
     const id = uid(), t = now();
     this.run('INSERT INTO messages(id,branch_id,sender,content,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
-      [id, branchId, sender === 'myself' ? 'myself' : 'me', content.trim(), max + 1, t, t]);
+      [id, branchId, sender === 'myself' ? 'myself' : 'me', text, max + 1, t, t]);
+    for (const a of atts) {
+      // Binary content lives in userData/attachments (managed by main process);
+      // the DB stores only a safe stored_name reference.
+      const stored = String(a.stored_name || '').split(/[\\/]/).pop();
+      if (!stored) continue;
+      this.run('INSERT INTO attachments(id,message_id,kind,filename,stored_name,mime,size_bytes,created_at) VALUES(?,?,?,?,?,?,?,?)',
+        [uid(), id, a.kind || 'file', String(a.filename || stored), stored, a.mime || 'application/octet-stream', Number(a.size_bytes) || 0, t]);
+    }
     this.touchConversation(b.conversation_id);
     this.persist(); return id;
   }
@@ -396,13 +421,14 @@ class InnerTalkDB {
       messageAnnotations: this.q('SELECT * FROM message_annotations'),
       analysisResults: this.q('SELECT * FROM analysis_results'),
       journalEntries: this.q('SELECT * FROM journal_entries'),
+      attachments: this.q('SELECT * FROM attachments'),
     };
   }
 
   importAll(data) {
     if (!data || data.app !== 'InnerTalk') throw new Error('ملف نسخة احتياطية غير صالح');
     this.db.exec('PRAGMA foreign_keys=OFF;');
-    for (const t of ['message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
+    for (const t of ['attachments','message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
       this.run(`DELETE FROM ${t}`);
     }
     const ins = (table, cols, rows) => {
@@ -419,6 +445,7 @@ class InnerTalkDB {
     ins('message_annotations', ['message_id','annotation_id'], data.messageAnnotations);
     ins('analysis_results', ['id','scope_type','scope_id','provider','content','created_at'], data.analysisResults);
     ins('journal_entries', ['date','conversation_id'], data.journalEntries);
+    ins('attachments', ['id','message_id','kind','filename','stored_name','mime','size_bytes','created_at'], data.attachments);
     for (const [k, v] of Object.entries(data.settings || {})) {
       this.run('INSERT INTO settings(key,value) VALUES(?,?)', [k, String(v)]);
     }
@@ -430,7 +457,7 @@ class InnerTalkDB {
 
   clearAll() {
     this.db.exec('PRAGMA foreign_keys=OFF;');
-    for (const t of ['message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
+    for (const t of ['attachments','message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
       this.run(`DELETE FROM ${t}`);
     }
     this.db.exec('PRAGMA foreign_keys=ON;');

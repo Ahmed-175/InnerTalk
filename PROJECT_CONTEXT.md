@@ -1,6 +1,6 @@
 # InnerTalk — Project Context
 
-_Last updated: Task 5 complete (message presentation redesign). Update after every task._
+_Last updated: Task 6 complete (attachments + Markdown/code). Update after every task._
 
 ## Product
 
@@ -56,5 +56,5 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 - **Task 3 — Annotation dropdown behavior:** ✅ Done. Popover now auto-closes after any toggle (add or remove), on outside mousedown and on Escape (`Conversation.tsx`); toggle button/popover stop mousedown propagation so they don't fight the outside-click handler. Multiple labels retained; removal = tap assigned label again. Tests: add/remove persists across DB reopen; 17/17 pass; popover open verified by screenshot (env-gated `INNERTALK_EVAL` screenshot hook in `main.cjs`).
 - **Task 4 — Collapsible sidebar:** ✅ Done. Toggle button in sidebar; expanded = labels+icons, collapsed (76px) = icons only (CSS `.app.sidebar-collapsed` in `styles.css`, width transition .25s); preference persisted as `sidebar_collapsed` setting; nav `title` tooltips when collapsed; selected view preserved. Tests: setting persists across reopen (both values); 18/18 pass; collapsed screenshot verified in workspace.
 - **Task 5 — Message presentation redesign:** ✅ Done. Messages are now cards in a flex `.thread` (gap 16px, no borders/bubble tails): Me (أنا) right-aligned in RTL (left in LTR rules inverted so Me stays right) with `--olive-soft` background; Myself (ذاتي — label renamed from نفسي to match product terms) opposite side with `--bg-soft`. CSS-only change in `styles.css` + thread wrapper in `Conversation.tsx`. Tests: 18/18 pass; build + screenshots (both alignments) verified.
-- **Task 6 — Attachments + Markdown/code:** _pending_
+- **Task 6 — Attachments + Markdown/code:** ✅ Done. Attachments: pick via OS dialog in main (`pickAttachments`), copied to `userData/attachments/<uuid><ext>`; DB `attachments` table stores metadata only (FK cascade); served via privileged `attach://` protocol (basename-sanitized); image preview + fullscreen viewer, PDF embed viewer + open-externally, file cards; orphan files pruned at startup; `clearAll` wipes files; empty-text messages allowed only with attachments; path-traversal stripped (tested). Markdown/code: `MessageBody.tsx` (marked + DOMPurify + highlight.js core with js/ts/python/go/java/c/cpp/sql/xml/css/json/bash + aliases + auto-detect, github-dark theme, monospace, language label, copy button added post-sanitize; LTR code inside RTL messages). Tests: 20/20 (attachment persistence/cascade/export, traversal); build + screenshots verified (code block, image preview, attach button). Bug found by screenshot: `attach://` URL name extraction (host vs path) — fixed with segment filtering.
 - **Task 7 — Message replies:** _pending_

@@ -1,8 +1,14 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
+const { pathToFileURL } = require('node:url');
 const { InnerTalkDB, METHODS } = require('./db.cjs');
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'attach', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
 
 const isDev = !app.isPackaged && process.env.INNERTALK_DEV === '1';
 const rootDir = path.join(__dirname, '..');
@@ -18,6 +24,51 @@ function iconPath() {
     path.join(rootDir, 'assets', 'Mindful Writing Head Icon.png'),
   ];
   return candidates.find(p => fs.existsSync(p)) || null;
+}
+
+/* ---- attachments: binary files live in userData/attachments, DB holds references ---- */
+let attachmentsDir = null;
+const MIME_BY_EXT = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.bmp': 'image/bmp', '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/markdown',
+};
+function safeStoredName(name) {
+  return String(name || '').split(/[\\/]/).pop().replace(/[^a-zA-Z0-9._-]/g, '') || null;
+}
+function attachmentPath(storedName) {
+  const safe = safeStoredName(storedName);
+  return safe ? path.join(attachmentsDir, safe) : null;
+}
+function pruneOrphanAttachments() {
+  if (!attachmentsDir || !fs.existsSync(attachmentsDir)) return;
+  const referenced = new Set(db.getBootstrap().attachments.map(a => a.stored_name));
+  for (const f of fs.readdirSync(attachmentsDir)) {
+    if (!referenced.has(f)) { try { fs.unlinkSync(path.join(attachmentsDir, f)); } catch { /* ignore */ } }
+  }
+}
+async function pickAttachments() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    title: 'إرفاق ملفات', properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: 'صور وPDF وملفات', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'pdf', 'txt', 'md'] },
+      { name: 'الكل', extensions: ['*'] },
+    ],
+  });
+  if (canceled) return [];
+  const out = [];
+  for (const src of filePaths) {
+    const stat = fs.statSync(src);
+    const ext = path.extname(src).toLowerCase().replace(/[^a-z0-9.]/g, '').slice(0, 10);
+    const mime = MIME_BY_EXT[ext] || 'application/octet-stream';
+    const stored_name = `${crypto.randomUUID()}${ext}`;
+    fs.copyFileSync(src, path.join(attachmentsDir, stored_name));
+    out.push({
+      kind: mime.startsWith('image/') ? 'image' : ext === '.pdf' ? 'pdf' : 'file',
+      filename: path.basename(src), stored_name, mime, size_bytes: stat.size,
+    });
+  }
+  return out;
 }
 
 function pageUrl(file) {
@@ -81,11 +132,40 @@ function createMainWindow() {
 app.whenReady().then(async () => {
   const userDataDir = process.env.INNERTALK_USERDATA || app.getPath('userData');
   fs.mkdirSync(userDataDir, { recursive: true });
+  attachmentsDir = path.join(userDataDir, 'attachments');
+  fs.mkdirSync(attachmentsDir, { recursive: true });
   const dbPath = path.join(userDataDir, 'innertalk.sqlite');
   db = new InnerTalkDB(dbPath);
   await db.init();
+  pruneOrphanAttachments();
+
+  protocol.handle('attach', (request) => {
+    const u = new URL(request.url);
+    // Support both attach://<stored_name> (name as host) and attach:///<stored_name>.
+    const segments = decodeURIComponent(u.hostname + u.pathname).split(/[\\/]/).filter(Boolean);
+    const name = segments[segments.length - 1] || '';
+    const file = attachmentPath(name);
+    if (!file || !fs.existsSync(file)) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  });
 
   ipcMain.handle('innertalk:invoke', async (_e, method, args) => {
+    if (method === 'pickAttachments') return pickAttachments();
+    if (method === 'discardAttachment') {
+      const file = attachmentPath(args?.stored_name);
+      if (file && fs.existsSync(file)) fs.unlinkSync(file);
+      return true;
+    }
+    if (method === 'openAttachment') {
+      const file = attachmentPath(args?.stored_name);
+      if (!file || !fs.existsSync(file)) return 'الملف غير موجود';
+      return shell.openPath(file);
+    }
+    if (method === 'clearAll') {
+      const result = db.clearAll();
+      for (const f of fs.readdirSync(attachmentsDir)) { try { fs.unlinkSync(path.join(attachmentsDir, f)); } catch { /* ignore */ } }
+      return result;
+    }
     if (method === 'backupDb') {
       const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
         title: 'حفظ نسخة احتياطية', defaultPath: 'innertalk-backup.sqlite', filters: [{ name: 'SQLite', extensions: ['sqlite'] }],

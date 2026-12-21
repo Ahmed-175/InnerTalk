@@ -50,6 +50,7 @@ keeps the branch content.
 - **Journal (اليوميات)** — prominent «ابدأ يومًا جديدًا», one entry per date (DB-enforced), month calendar navigation, previous-entries list. Journal entries are conversations: branches, labels and analysis all work inside them.
 - **Search** — across messages, conversations, branches, journals and analyses, filtered by topic, annotation and date range.
 - **Analysis** — message/branch/conversation scopes, saved independently, never modifies messages. Analysis is **written by the user only** — InnerTalk has no AI and makes no network calls of any kind.
+- **Attachments & rich content** — attach images (inline preview + click-to-enlarge viewer), PDFs (in-app viewer + open externally) and other files; binaries are stored in `userData/attachments/` with only references in SQLite, served to the renderer over a restricted `attach://` protocol, and orphaned files are pruned at startup. Messages support Markdown with fenced code blocks (highlight.js: JS/TS/Python/Go/Java/C/C++/SQL/HTML/CSS/JSON/Bash, aliases and auto-detection), monospace code, language label and copy-code button; HTML is sanitized with DOMPurify.
 - **Settings** — reading font size (18–28px, live), light/dark themes, Arabic/English (full RTL/LTR flip), JSON export/import, `.sqlite` backup, complete data erase.
 - **Splash screen** — the official InnerTalk icon on a warm off-white background, shown only during initialization.
 

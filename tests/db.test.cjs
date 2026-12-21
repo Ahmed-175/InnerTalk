@@ -292,6 +292,48 @@ test('sidebar_collapsed preference persists after reopen', async () => {
   assert.equal(boot(db3).settings.sidebar_collapsed, '0');
 });
 
+test('attachments: image-only message, persistence, cascade delete', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 't.sqlite');
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const id = db.createConversation({ title: 'مرفقات' });
+  const main = mainOf(conv(db, id));
+  const att = { kind: 'image', filename: 'photo.png', stored_name: 'abc-123.png', mime: 'image/png', size_bytes: 2048 };
+  const m1 = db.addMessage({ branchId: main.id, sender: 'me', content: '', attachments: [att] });
+  assert.throws(() => db.addMessage({ branchId: main.id, sender: 'me', content: '  ' }), /فارغة/);
+
+  const db2 = new InnerTalkDB(file);
+  await db2.init();
+  let msg = conv(db2, id).branches[0].messages.find(m => m.id === m1);
+  assert.equal(msg.attachments.length, 1);
+  assert.equal(msg.attachments[0].stored_name, 'abc-123.png');
+  assert.equal(msg.attachments[0].kind, 'image');
+  assert.equal(db2.getBootstrap().attachments.length, 1);
+
+  // stored_name path traversal is stripped to a basename
+  const m2 = db2.addMessage({ branchId: main.id, sender: 'me', content: 'x', attachments: [{ kind: 'pdf', filename: '../../etc/passwd', stored_name: '../../evil.pdf', mime: 'application/pdf', size_bytes: 10 }] });
+  msg = conv(db2, id).branches[0].messages.find(m => m.id === m2);
+  assert.equal(msg.attachments[0].stored_name, 'evil.pdf');
+
+  db2.deleteMessage({ id: m1 });
+  assert.equal(boot(db2).attachments.some(a => a.message_id === m1), false, 'attachment rows cascade with message');
+});
+
+test('attachments survive export/import round-trip (metadata)', async () => {
+  const db = await freshDb();
+  const id = db.createConversation({ title: 'تصدير مرفقات' });
+  const main = mainOf(conv(db, id));
+  db.addMessage({ branchId: main.id, sender: 'me', content: 'مع مرفق', attachments: [{ kind: 'pdf', filename: 'doc.pdf', stored_name: 'x1.pdf', mime: 'application/pdf', size_bytes: 99 }] });
+  const exported = db.exportAll();
+  assert.equal(exported.attachments.length, 1);
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const db2 = new InnerTalkDB(path.join(dir2, 't.sqlite'));
+  await db2.init();
+  db2.importAll(exported);
+  assert.equal(conv(db2, id).branches[0].messages[0].attachments[0].filename, 'doc.pdf');
+});
+
 test('clearAll wipes user data but reseeds defaults', async () => {
   const db = await freshDb();
   db.createConversation({ title: 'سيمسح' });

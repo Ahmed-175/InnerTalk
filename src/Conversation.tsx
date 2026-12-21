@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, excerpt, fmtDate, type Bootstrap, type Branch, type Conversation as Conv, type Message } from './api';
+import { api, excerpt, fmtDate, type Attachment, type Bootstrap, type Branch, type Conversation as Conv, type Message, type PendingAttachment } from './api';
+import MessageBody from './MessageBody';
+
+const fmtSize = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 
 const PRESETS = [
   { key: 'why-right', label: 'لماذا قد تكون هذه الفكرة صحيحة؟' },
@@ -35,6 +38,8 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [editText, setEditText] = useState('');
   const [showAnalysisForm, setShowAnalysisForm] = useState(false);
   const [analysisText, setAnalysisText] = useState('');
+  const [pending, setPending] = useState<PendingAttachment[]>([]);
+  const [viewer, setViewer] = useState<Attachment | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const annPopRef = useRef<HTMLDivElement>(null);
 
@@ -101,11 +106,21 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   };
 
   const send = async () => {
-    if (!draft.trim() || !branch) return;
-    await api.addMessage({ branchId: branch.id, sender, content: draft });
+    if ((!draft.trim() && pending.length === 0) || !branch) return;
+    await api.addMessage({ branchId: branch.id, sender, content: draft, attachments: pending });
     setDraft('');
+    setPending([]);
     await refresh();
     requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }));
+  };
+
+  const pickFiles = async () => {
+    const picked = await api.pickAttachments();
+    if (picked.length) setPending(p => [...p, ...picked]);
+  };
+  const discardPending = async (p: PendingAttachment) => {
+    setPending(list => list.filter(x => x.stored_name !== p.stored_name));
+    await api.discardAttachment(p.stored_name);
   };
 
   const createBranch = async () => {
@@ -259,7 +274,31 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                     </div>
                   </div>
                 ) : (
-                  <div className="msg-body" dir="auto">{m.content}</div>
+                  <>
+                    <MessageBody content={m.content} en={en} />
+                    {(m.attachments || []).length > 0 && (
+                      <div className="att-row">
+                        {(m.attachments || []).map(a => a.kind === 'image' ? (
+                          <img
+                            key={a.id} className="att-img" src={`attach:///${a.stored_name}`} alt={a.filename}
+                            title={a.filename} onClick={() => setViewer(a)}
+                          />
+                        ) : (
+                          <div key={a.id} className="att-card">
+                            <span className="att-ico">{a.kind === 'pdf' ? '📕' : '📎'}</span>
+                            <span className="att-name" dir="auto">{a.filename} <small>· {fmtSize(a.size_bytes)}</small></span>
+                            {a.kind === 'pdf' && (
+                              <button className="btn small" onClick={() => setViewer(a)}>{en ? 'View' : 'عرض'}</button>
+                            )}
+                            <button className="btn small" onClick={async () => {
+                              const err = await api.openAttachment(a.stored_name);
+                              if (err) toast(err);
+                            }}>{en ? 'Open' : 'فتح'}</button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <div className="msg-actions">
@@ -352,16 +391,29 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
               <button className={sender === 'me' ? 'on-me' : ''} onClick={() => setSender('me')}>{en ? 'Me — I write' : 'أنا — أكتب'}</button>
               <button className={sender === 'myself' ? 'on-myself' : ''} onClick={() => setSender('myself')}>{en ? 'Myself — I respond' : 'ذاتي — أردّ'}</button>
             </div>
+            {pending.length > 0 && (
+              <div className="pending-row">
+                {pending.map(p => (
+                  <span key={p.stored_name} className="pending-chip">
+                    {p.kind === 'image' ? '🖼' : p.kind === 'pdf' ? '📕' : '📎'} <span dir="auto">{p.filename}</span> <small>{fmtSize(p.size_bytes)}</small>
+                    <button onClick={() => void discardPending(p)} title={en ? 'Remove attachment' : 'إزالة المرفق'}>×</button>
+                  </span>
+                ))}
+              </div>
+            )}
             <textarea
               dir="auto" value={draft} onChange={e => setDraft(e.target.value)}
               onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void send(); } }}
               placeholder={sender === 'me'
-                ? (en ? 'Write a thought…' : 'اكتب فكرة…')
+                ? (en ? 'Write a thought… Markdown and code fences are supported.' : 'اكتب فكرة… يدعم Markdown وكتل الكود.')
                 : (en ? 'Respond to yourself from another perspective…' : 'ردّ على نفسك من منظور آخر…')}
             />
             <div className="composer-row">
-              <span className="hint"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {en ? 'to save · saved automatically' : 'للحفظ · يُحفظ تلقائيًا'}</span>
-              <button className="btn primary" onClick={() => void send()} disabled={!draft.trim()}>
+              <span style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button className="btn small" onClick={() => void pickFiles()}>📎 {en ? 'Attach file' : 'إرفاق ملف'}</button>
+                <span className="hint"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {en ? 'to save · saved automatically' : 'للحفظ · يُحفظ تلقائيًا'}</span>
+              </span>
+              <button className="btn primary" onClick={() => void send()} disabled={!draft.trim() && pending.length === 0}>
                 {en ? 'Add message' : 'إضافة الرسالة'}
               </button>
             </div>
@@ -381,6 +433,27 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
         <button className="btn small" style={{ position: 'absolute', top: 16, insetInlineEnd: 16, zIndex: 5 }} onClick={() => setShowTree(true)}>
           {en ? 'Branch tree' : 'شجرة الفروع'}
         </button>
+      )}
+
+      {viewer && (
+        <div className="modal-back" onClick={() => setViewer(null)}>
+          <figure className="viewer-fig" onClick={e => e.stopPropagation()}>
+            {viewer.kind === 'image' ? (
+              <img className="viewer-img" src={`attach:///${viewer.stored_name}`} alt={viewer.filename} />
+            ) : (
+              <embed className="pdf-frame" src={`attach:///${viewer.stored_name}`} type="application/pdf" />
+            )}
+            <figcaption>
+              <span dir="auto">{viewer.filename}</span>
+              <span style={{ display: 'flex', gap: 8 }}>
+                <button className="btn small" onClick={async () => { const err = await api.openAttachment(viewer.stored_name); if (err) toast(err); }}>
+                  {en ? 'Open externally' : 'فتح خارجيًا'}
+                </button>
+                <button className="btn small" onClick={() => setViewer(null)}>{en ? 'Close' : 'إغلاق'}</button>
+              </span>
+            </figcaption>
+          </figure>
+        </div>
       )}
 
       {branchFrom && (

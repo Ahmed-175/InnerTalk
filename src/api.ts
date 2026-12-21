@@ -3,9 +3,17 @@ export interface Annotation {
   id: string; name: string; name_ar?: string | null; color: string;
   icon?: string | null; is_default: number; isDefault?: boolean; created_at: string;
 }
+export interface Attachment {
+  id: string; message_id: string; kind: 'image' | 'pdf' | 'file';
+  filename: string; stored_name: string; mime: string; size_bytes: number; created_at: string;
+}
+export interface PendingAttachment {
+  kind: 'image' | 'pdf' | 'file'; filename: string; stored_name: string; mime: string; size_bytes: number;
+}
 export interface Message {
   id: string; branch_id: string; sender: 'me' | 'myself'; content: string;
   position: number; created_at: string; updated_at: string; annotationIds: string[];
+  attachments?: Attachment[];
 }
 export interface Branch {
   id: string; conversation_id: string; parent_branch_id: string | null;
@@ -24,6 +32,7 @@ export interface Bootstrap {
   topics: Topic[]; annotations: Annotation[]; conversations: Conversation[];
   journalEntries: { date: string; conversation_id: string }[];
   analysis: AnalysisResult[]; settings: Record<string, string>;
+  attachments?: Attachment[];
 }
 export interface SearchHit {
   type: string; id: string; title?: string; content?: string; conversationId?: string;
@@ -57,7 +66,10 @@ export const api = {
     invoke<string>('createBranch', a),
   renameBranch: (id: string, title: string) => invoke<string>('renameBranch', { id, title }),
   deleteBranch: (id: string) => invoke<string>('deleteBranch', { id }),
-  addMessage: (a: { branchId: string; sender: 'me' | 'myself'; content: string }) => invoke<string>('addMessage', a),
+  addMessage: (a: { branchId: string; sender: 'me' | 'myself'; content: string; attachments?: PendingAttachment[] }) => invoke<string>('addMessage', a),
+  pickAttachments: () => invoke<PendingAttachment[]>('pickAttachments'),
+  discardAttachment: (stored_name: string) => invoke<boolean>('discardAttachment', { stored_name }),
+  openAttachment: (stored_name: string) => invoke<string>('openAttachment', { stored_name }),
   updateMessage: (a: { id: string; content?: string; sender?: 'me' | 'myself' }) => invoke<string>('updateMessage', a),
   deleteMessage: (id: string) => invoke<string>('deleteMessage', { id }),
   moveMessage: (id: string, direction: 'up' | 'down') => invoke<string>('moveMessage', { id, direction }),
