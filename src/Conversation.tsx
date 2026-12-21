@@ -40,6 +40,8 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [analysisText, setAnalysisText] = useState('');
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const [viewer, setViewer] = useState<Attachment | null>(null);
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [flashId, setFlashId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const annPopRef = useRef<HTMLDivElement>(null);
 
@@ -107,9 +109,10 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
 
   const send = async () => {
     if ((!draft.trim() && pending.length === 0) || !branch) return;
-    await api.addMessage({ branchId: branch.id, sender, content: draft, attachments: pending });
+    await api.addMessage({ branchId: branch.id, sender, content: draft, attachments: pending, replyToId: replyTo?.id ?? null });
     setDraft('');
     setPending([]);
+    setReplyTo(null);
     await refresh();
     requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }));
   };
@@ -137,6 +140,12 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   };
 
   const branchCountFor = (m: Message) => conv.branches.filter(b => b.origin_message_id === m.id).length;
+
+  const jumpToMessage = (id: string) => {
+    document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setFlashId(id);
+    window.setTimeout(() => setFlashId(cur => (cur === id ? null : cur)), 1800);
+  };
 
   const renderTree = (parentId: string | null, depth: number): ReactNode => (
     <>
@@ -238,7 +247,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
 
             <div className="thread">
             {branch.messages.map(m => (
-              <article key={m.id} className={`message ${m.sender}`}>
+              <article key={m.id} id={`msg-${m.id}`} className={`message ${m.sender} ${flashId === m.id ? 'flash' : ''}`}>
                 <div className="msg-head">
                   <span className={`sender ${m.sender}`}>{m.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'}</span>
                   <span className="msg-time">{new Date(m.created_at).toLocaleString(en ? 'en-US' : 'ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
@@ -275,6 +284,16 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                   </div>
                 ) : (
                   <>
+                    {(() => {
+                      const orig = m.reply_to_id ? branch.messages.find(x => x.id === m.reply_to_id) : undefined;
+                      return orig ? (
+                        <button type="button" className="reply-quote" onClick={() => jumpToMessage(orig.id)}
+                          title={en ? 'Go to the original message' : 'الانتقال إلى الرسالة الأصلية'}>
+                          <span className={`sender ${orig.sender}`}>{orig.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'}</span>
+                          <span className="reply-quote-text" dir="auto">{excerpt(orig.content, 120) || (orig.attachments?.length ? '📎' : '')}</span>
+                        </button>
+                      ) : null;
+                    })()}
                     <MessageBody content={m.content} en={en} />
                     {(m.attachments || []).length > 0 && (
                       <div className="att-row">
@@ -303,6 +322,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
 
                 <div className="msg-actions">
                   <button onMouseDown={e => e.stopPropagation()} onClick={() => setAnnFor(annFor === m.id ? null : m.id)}>{en ? 'Label' : 'تصنيف'}</button>
+                  <button onClick={() => setReplyTo(m)}>{en ? 'Reply' : 'ردّ'}</button>
                   <button onClick={() => { setBranchFrom(m); setPreset('why-right'); }}>{en ? 'Branch ↳' : 'فرع ↳'}</button>
                   <button onClick={() => { setEditing(m.id); setEditText(m.content); }}>{en ? 'Edit' : 'تعديل'}</button>
                   <button onClick={async () => { await api.moveMessage(m.id, 'up'); await refresh(); }} title={en ? 'Move up' : 'نقل لأعلى'}>↑</button>
@@ -391,6 +411,13 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
               <button className={sender === 'me' ? 'on-me' : ''} onClick={() => setSender('me')}>{en ? 'Me — I write' : 'أنا — أكتب'}</button>
               <button className={sender === 'myself' ? 'on-myself' : ''} onClick={() => setSender('myself')}>{en ? 'Myself — I respond' : 'ذاتي — أردّ'}</button>
             </div>
+            {replyTo && (
+              <div className="reply-bar">
+                <span className="reply-bar-label">{en ? 'Replying to' : 'الرد على'} <b>{replyTo.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'}</b></span>
+                <span className="reply-bar-text" dir="auto">{excerpt(replyTo.content, 110) || (replyTo.attachments?.length ? '📎' : '')}</span>
+                <button onClick={() => setReplyTo(null)} title={en ? 'Cancel reply' : 'إلغاء الرد'}>×</button>
+              </div>
+            )}
             {pending.length > 0 && (
               <div className="pending-row">
                 {pending.map(p => (

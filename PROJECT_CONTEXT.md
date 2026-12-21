@@ -1,6 +1,6 @@
 # InnerTalk — Project Context
 
-_Last updated: Task 6 complete (attachments + Markdown/code). Update after every task._
+_Last updated: Task 7 complete (message replies) — all 7 maintenance tasks done. Update after every task._
 
 ## Product
 
@@ -38,9 +38,10 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 | Chess annotations (16, all iconned, multiple per message) | ✅ Working |
 | Manual written analysis (saved independently) | ✅ Working |
 | AI analysis | ❌ Removed in Task 1 — no AI code, buttons, settings, or network calls; legacy `ai_*` settings purged on init |
-| Sidebar collapse | Task 4 |
-| File attachments + Markdown/code rendering | Task 6 |
-| Message replies | Task 7 |
+| Sidebar collapse | ✅ Task 4 |
+| Message presentation (aligned cards) | ✅ Task 5 |
+| File attachments + Markdown/code rendering | ✅ Task 6 |
+| Message replies | ✅ Task 7 |
 
 ## Key decisions
 
@@ -57,4 +58,4 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 - **Task 4 — Collapsible sidebar:** ✅ Done. Toggle button in sidebar; expanded = labels+icons, collapsed (76px) = icons only (CSS `.app.sidebar-collapsed` in `styles.css`, width transition .25s); preference persisted as `sidebar_collapsed` setting; nav `title` tooltips when collapsed; selected view preserved. Tests: setting persists across reopen (both values); 18/18 pass; collapsed screenshot verified in workspace.
 - **Task 5 — Message presentation redesign:** ✅ Done. Messages are now cards in a flex `.thread` (gap 16px, no borders/bubble tails): Me (أنا) right-aligned in RTL (left in LTR rules inverted so Me stays right) with `--olive-soft` background; Myself (ذاتي — label renamed from نفسي to match product terms) opposite side with `--bg-soft`. CSS-only change in `styles.css` + thread wrapper in `Conversation.tsx`. Tests: 18/18 pass; build + screenshots (both alignments) verified.
 - **Task 6 — Attachments + Markdown/code:** ✅ Done. Attachments: pick via OS dialog in main (`pickAttachments`), copied to `userData/attachments/<uuid><ext>`; DB `attachments` table stores metadata only (FK cascade); served via privileged `attach://` protocol (basename-sanitized); image preview + fullscreen viewer, PDF embed viewer + open-externally, file cards; orphan files pruned at startup; `clearAll` wipes files; empty-text messages allowed only with attachments; path-traversal stripped (tested). Markdown/code: `MessageBody.tsx` (marked + DOMPurify + highlight.js core with js/ts/python/go/java/c/cpp/sql/xml/css/json/bash + aliases + auto-detect, github-dark theme, monospace, language label, copy button added post-sanitize; LTR code inside RTL messages). Tests: 20/20 (attachment persistence/cascade/export, traversal); build + screenshots verified (code block, image preview, attach button). Bug found by screenshot: `attach://` URL name extraction (host vs path) — fixed with segment filtering.
-- **Task 7 — Message replies:** _pending_
+- **Task 7 — Message replies:** ✅ Done. `messages.reply_to_id` (FK `ON DELETE SET NULL`, added to fresh schema + `ALTER TABLE` migration for old DBs) references a message in the **same branch** (cross-branch replies rejected in `addMessage`). UI: Reply action sets a composer quote bar (cancel with ×); sent message shows a clickable quote block (sender + excerpt) that scrolls to and flashes the original (`#msg-<id>`, `.message.flash`). Distinct from branches: replies create no branch and stay in the current line (tested). Tests: 22/22 (persistence, same-branch rule, deletion nulls reference, old-DB migration); screenshot verified.

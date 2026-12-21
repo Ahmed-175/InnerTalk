@@ -397,6 +397,26 @@ input[type='range'] { accent-color: var(--olive); }
 
 .kbd { font-size: 12px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; background: var(--surface); }
 
+/* ---------- message replies ---------- */
+.message.flash { outline: 2px solid var(--olive); outline-offset: 2px; }
+.reply-quote {
+  display: flex; gap: 10px; align-items: baseline; width: 100%; text-align: start;
+  border-inline-start: 3px solid var(--olive); background: var(--surface);
+  border-radius: 8px; padding: 9px 13px; margin-bottom: 12px;
+  font-size: 14.5px; color: var(--muted);
+}
+.reply-quote:hover { background: var(--olive-soft); }
+.reply-quote-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-bar {
+  display: flex; gap: 10px; align-items: center; margin-bottom: 10px;
+  border-inline-start: 3px solid var(--olive); background: var(--bg-soft);
+  border-radius: 8px; padding: 9px 13px; font-size: 14.5px; color: var(--muted);
+}
+.reply-bar-label { flex-shrink: 0; font-weight: 600; }
+.reply-bar-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.reply-bar button { font-weight: 700; color: var(--muted); font-size: 17px; line-height: 1; }
+.reply-bar button:hover { color: var(--danger); }
+
 /* ---------- markdown & code in messages ---------- */
 .msg-md p { margin: 0 0 .55em; }
 .msg-md p:last-child { margin-bottom: 0; }

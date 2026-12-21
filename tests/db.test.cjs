@@ -334,6 +334,57 @@ test('attachments survive export/import round-trip (metadata)', async () => {
   assert.equal(conv(db2, id).branches[0].messages[0].attachments[0].filename, 'doc.pdf');
 });
 
+test('replies: link persists, same-branch only, deletion nulls the reference', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 't.sqlite');
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const id = db.createConversation({ title: 'ردود' });
+  const main = mainOf(conv(db, id));
+  const m1 = db.addMessage({ branchId: main.id, sender: 'me', content: 'السؤال الأصلي' });
+  const m2 = db.addMessage({ branchId: main.id, sender: 'myself', content: 'ردّي عليه', replyToId: m1 });
+  assert.equal(conv(db, id).branches[0].messages.find(m => m.id === m2).reply_to_id, m1);
+
+  // Replying is NOT branching: the reply stays in the same line, no new branch.
+  assert.equal(conv(db, id).branches.length, 1);
+
+  // Cross-branch replies are rejected.
+  const br = db.createBranch({ conversationId: id, originMessageId: m1, title: 'فرع' });
+  assert.throws(() => db.addMessage({ branchId: br, sender: 'me', content: 'خارج الخط', replyToId: m2 }), /نفس الخط/);
+  const bm = db.addMessage({ branchId: br, sender: 'me', content: 'داخل الفرع', replyToId: null });
+  assert.equal(conv(db, id).branches.find(b => b.id === br).messages.find(m => m.id === bm).reply_to_id, null);
+
+  const db2 = new InnerTalkDB(file);
+  await db2.init();
+  assert.equal(conv(db2, id).branches[0].messages.find(m => m.id === m2).reply_to_id, m1, 'reply link survives reopen');
+
+  db2.deleteMessage({ id: m1 });
+  assert.equal(conv(db2, id).branches[0].messages.find(m => m.id === m2).reply_to_id, null, 'deleting original nulls the reference');
+});
+
+test('migration: old database without reply_to_id gains the column', async () => {
+  const initSqlJs = require('sql.js');
+  const SQL = await initSqlJs({ locateFile: () => path.join(path.dirname(require.resolve('sql.js')), 'sql-wasm.wasm') });
+  const raw = new SQL.Database();
+  raw.exec(`CREATE TABLE messages (
+    id TEXT PRIMARY KEY, branch_id TEXT,
+    sender TEXT NOT NULL, content TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 'old.sqlite');
+  fs.writeFileSync(file, Buffer.from(raw.export()));
+
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const cols = db.q("PRAGMA table_info(messages)").map(c => c.name);
+  assert.ok(cols.includes('reply_to_id'), 'reply_to_id column added by migration');
+  const id = db.createConversation({ title: 'بعد الترقية' });
+  const main = mainOf(conv(db, id));
+  const m1 = db.addMessage({ branchId: main.id, sender: 'me', content: 'أول' });
+  const m2 = db.addMessage({ branchId: main.id, sender: 'myself', content: 'ثانٍ', replyToId: m1 });
+  assert.equal(conv(db, id).branches[0].messages.find(m => m.id === m2).reply_to_id, m1);
+});
+
 test('clearAll wipes user data but reseeds defaults', async () => {
   const db = await freshDb();
   db.createConversation({ title: 'سيمسح' });

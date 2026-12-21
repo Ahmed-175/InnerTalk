@@ -14,6 +14,7 @@ export interface Message {
   id: string; branch_id: string; sender: 'me' | 'myself'; content: string;
   position: number; created_at: string; updated_at: string; annotationIds: string[];
   attachments?: Attachment[];
+  reply_to_id?: string | null;
 }
 export interface Branch {
   id: string; conversation_id: string; parent_branch_id: string | null;
@@ -66,7 +67,7 @@ export const api = {
     invoke<string>('createBranch', a),
   renameBranch: (id: string, title: string) => invoke<string>('renameBranch', { id, title }),
   deleteBranch: (id: string) => invoke<string>('deleteBranch', { id }),
-  addMessage: (a: { branchId: string; sender: 'me' | 'myself'; content: string; attachments?: PendingAttachment[] }) => invoke<string>('addMessage', a),
+  addMessage: (a: { branchId: string; sender: 'me' | 'myself'; content: string; attachments?: PendingAttachment[]; replyToId?: string | null }) => invoke<string>('addMessage', a),
   pickAttachments: () => invoke<PendingAttachment[]>('pickAttachments'),
   discardAttachment: (stored_name: string) => invoke<boolean>('discardAttachment', { stored_name }),
   openAttachment: (stored_name: string) => invoke<string>('openAttachment', { stored_name }),
