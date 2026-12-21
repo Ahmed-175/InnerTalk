@@ -341,10 +341,13 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                       const on = m.annotationIds.includes(a.id);
                       return (
                         <button key={a.id} className={`ann-opt ${on ? 'on' : ''}`}
-                          title={on ? (en ? 'Remove this label' : 'إزالة هذا التصنيف') : (en ? 'Add this label' : 'إضافة هذا التصنيف')}
+                          title={a.description || undefined}
                           onClick={async () => { await api.toggleAnnotation(m.id, a.id); await refresh(); setAnnFor(null); }}>
                           {a.icon ? <img src={`./${a.icon}`} alt="" /> : <span className="swatch" style={{ background: a.color }} />}
-                          {en ? a.name : a.name_ar || a.name}
+                          <span className="ann-opt-main">
+                            <span className="ann-opt-name">{en ? a.name : a.name_ar || a.name}</span>
+                            {a.description && <span className="ann-opt-desc" dir="auto">{a.description}</span>}
+                          </span>
                           {on && <span className="check">✓</span>}
                         </button>
                       );

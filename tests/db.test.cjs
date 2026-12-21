@@ -385,6 +385,44 @@ test('migration: old database without reply_to_id gains the column', async () =>
   assert.equal(conv(db, id).branches[0].messages.find(m => m.id === m2).reply_to_id, m1);
 });
 
+test('every default annotation has an Arabic definition; custom descriptions persist', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 't.sqlite');
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const defaults = boot(db).annotations.filter(a => a.is_default || a.isDefault);
+  assert.equal(defaults.length, 16);
+  for (const a of defaults) {
+    assert.ok(a.description && a.description.trim().length >= 10, `${a.id} has a definition`);
+    assert.ok(a.icon, `${a.id} keeps its icon`);
+  }
+  const customId = db.createAnnotation({ name: 'تأملي الخاص', color: '#123456', description: 'وصف يكتبه المستخدم بنفسه' });
+  assert.equal(boot(db).annotations.find(a => a.id === customId).description, 'وصف يكتبه المستخدم بنفسه');
+  db.updateAnnotation({ id: customId, description: 'وصف معدّل' });
+  const db2 = new InnerTalkDB(file);
+  await db2.init();
+  assert.equal(boot(db2).annotations.find(a => a.id === customId).description, 'وصف معدّل', 'description survives reopen');
+});
+
+test('migration: annotations table without description column gains it and backfills definitions', async () => {
+  const initSqlJs = require('sql.js');
+  const SQL = await initSqlJs({ locateFile: () => path.join(path.dirname(require.resolve('sql.js')), 'sql-wasm.wasm') });
+  const raw = new SQL.Database();
+  raw.exec(`CREATE TABLE annotations (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT, color TEXT NOT NULL DEFAULT '#6b7250',
+    icon TEXT, is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+    INSERT INTO annotations(id,name,name_ar,color,icon,is_default,created_at) VALUES('ann-brilliant','Brilliant','رائع','#2a9d8f','chess/brilliant.webp',1,'2026-01-01');`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 'old.sqlite');
+  fs.writeFileSync(file, Buffer.from(raw.export()));
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const cols = db.q("PRAGMA table_info(annotations)").map(c => c.name);
+  assert.ok(cols.includes('description'));
+  const a = boot(db).annotations.find(x => x.id === 'ann-brilliant');
+  assert.ok(a.description && a.description.length >= 10, 'definition backfilled on old DB');
+});
+
 test('clearAll wipes user data but reseeds defaults', async () => {
   const db = await freshDb();
   db.createConversation({ title: 'سيمسح' });
