@@ -25,49 +25,6 @@ function pageUrl(file) {
   return path.join(rootDir, 'dist', file);
 }
 
-const ANALYSIS_PROMPTS = {
-  message: 'حلّل الفكرة الرئيسية في هذه الرسالة، واتساقها المنطقي، والافتراضات الخفية، ونقاط القوة والضعف في الاستدلال، وأي تناقضات أو مغالطات منطقية محتملة، ووجهات نظر بديلة. لا تخلط بين التعبير العاطفي والخطأ المنطقي. اكتب بالعربية.',
-  branch: 'لخّص هذا الفرع: السؤال الأصلي، والحجج التي استُكشفت، والاستنتاجات، والافتراضات التي تم تحدّيها، والأسئلة غير المحلولة. اكتب بالعربية.',
-  conversation: 'لخّص هذه المحادثة: المواضيع الرئيسية، والرؤى المهمة، وجودة الاستدلال، والتناقضات، والأسئلة غير المجابة، ومجالات مقترحة لمزيد من الاستكشاف. اكتب بالعربية.',
-};
-
-/**
- * Optional AI analysis. Never fabricates: if no provider is configured in
- * Settings (Settings → ai_endpoint, ai_model), returns { available:false }.
- * The endpoint must be OpenAI-compatible (POST {model, messages}).
- */
-async function requestAnalysis({ scopeType, scopeId }) {
-  const ctx = db.getAnalysisContext(scopeType, scopeId);
-  if (!ctx || !ctx.messages.length) return { available: false, reason: 'لا توجد رسائل لتحليلها بعد.' };
-  const settings = db.getBootstrap().settings;
-  const endpoint = (settings.ai_endpoint || '').trim();
-  const model = (settings.ai_model || '').trim();
-  if (!endpoint || !model) {
-    return { available: false, reason: 'لم يتم إعداد مزوّد ذكاء اصطناعي محلي. يمكنك إضافة تحليل يدوي، أو Configure endpoint/model في الإعدادات.' };
-  }
-  const key = (settings.ai_api_key || '').trim();
-  const transcript = ctx.messages
-    .map(m => `${m.sender === 'me' ? 'أنا (Me)' : 'نفسي (Myself)'}: ${m.content}`)
-    .join('\n\n');
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: 'system', content: ANALYSIS_PROMPTS[scopeType] || ANALYSIS_PROMPTS.message },
-        { role: 'user', content: `العنوان: ${ctx.title}\n\n${transcript}` },
-      ],
-    }),
-  });
-  if (!res.ok) return { available: false, reason: `المزوّد ردّ بخطأ ${res.status}. لم يتم حفظ أي تحليل.` };
-  const data = await res.json();
-  const content = data?.choices?.[0]?.message?.content;
-  if (!content) return { available: false, reason: 'ردّ المزوّد فارغ. لم يتم حفظ أي تحليل.' };
-  const id = db.createAnalysis({ scopeType, scopeId, content, provider: `ai:${model}` });
-  return { available: true, id, content };
-}
-
 function createSplash() {
   splashWindow = new BrowserWindow({
     width: 460, height: 560, frameless: true, resizable: false, center: true,
@@ -124,7 +81,6 @@ app.whenReady().then(async () => {
   await db.init();
 
   ipcMain.handle('innertalk:invoke', async (_e, method, args) => {
-    if (method === 'requestAnalysis') return requestAnalysis(args || {});
     if (method === 'backupDb') {
       const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
         title: 'حفظ نسخة احتياطية', defaultPath: 'innertalk-backup.sqlite', filters: [{ name: 'SQLite', extensions: ['sqlite'] }],

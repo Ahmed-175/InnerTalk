@@ -674,15 +674,11 @@ function SettingsView(p: { en: boolean; data: Bootstrap; set: (k: string, v: str
   const { en } = p;
   const s = p.data.settings;
   const [fontSize, setFontSize] = useState(Number(s.font_size || 22));
-  const [endpoint, setEndpoint] = useState(s.ai_endpoint || '');
-  const [model, setModel] = useState(s.ai_model || '');
-  const [apiKey, setApiKey] = useState(s.ai_api_key || '');
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setEndpoint(s.ai_endpoint || ''); setModel(s.ai_model || ''); setApiKey(s.ai_api_key || '');
     setFontSize(Number(s.font_size || 22));
-  }, [s.ai_endpoint, s.ai_model, s.ai_api_key, s.font_size]);
+  }, [s.font_size]);
 
   const exportJson = async () => {
     const data = await api.exportAll();
@@ -737,32 +733,6 @@ function SettingsView(p: { en: boolean; data: Bootstrap; set: (k: string, v: str
             <option value="en">English</option>
           </select>
         </div>
-      </div>
-
-      <div className="settings-group">
-        <h2>{en ? 'Local AI analysis (optional)' : 'تحليل ذكاء اصطناعي محلي (اختياري)'}</h2>
-        <p>{en ? 'InnerTalk never invents an analysis. Point it at a local OpenAI-compatible endpoint (e.g. Ollama or LM Studio) and analyses will be requested explicitly, then saved. Without this, use written analysis inside any conversation.'
-          : 'InnerTalk لا يختلق تحليلًا أبدًا. وجّهه إلى نقطة محلية متوافقة مع OpenAI (مثل Ollama أو LM Studio) وستُطلب التحليلات صراحةً ثم تُحفظ. بدونه، استخدم التحليل المكتوب داخل أي محادثة.'}</p>
-        <div className="field">
-          <label>{en ? 'Endpoint URL' : 'رابط النقطة الطرفية'}</label>
-          <input className="input" dir="ltr" value={endpoint} onChange={e => setEndpoint(e.target.value)} placeholder="http://localhost:11434/v1/chat/completions" />
-          <div className="note">{en ? 'Sent only when you press “Analyze”. Nothing leaves this device automatically.' : 'يُرسَل فقط عند ضغط «تحليل». لا شيء يغادر هذا الجهاز تلقائيًا.'}</div>
-        </div>
-        <div className="field">
-          <label>{en ? 'Model' : 'النموذج'}</label>
-          <input className="input" dir="ltr" value={model} onChange={e => setModel(e.target.value)} placeholder="llama3.1" />
-        </div>
-        <div className="field">
-          <label>{en ? 'API key (optional, stored locally)' : 'مفتاح API (اختياري، يُحفظ محليًا)'}</label>
-          <input className="input" dir="ltr" type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} />
-        </div>
-        <button className="btn primary" onClick={async () => {
-          await p.set('ai_endpoint', endpoint.trim());
-          await api.setSetting('ai_model', model.trim());
-          await api.setSetting('ai_api_key', apiKey.trim());
-          await p.refresh();
-          p.toast(en ? 'AI settings saved.' : 'حُفظت إعدادات الذكاء الاصطناعي.');
-        }}>{en ? 'Save AI settings' : 'حفظ إعدادات الذكاء الاصطناعي'}</button>
       </div>
 
       <div className="settings-group">

@@ -190,8 +190,34 @@ test('analysis is stored independently and never touches messages', async () => 
   db.createAnalysis({ scopeType: 'message', scopeId: m1, content: 'تحليل مكتوب', provider: 'manual' });
   assert.equal(JSON.stringify(conv(db, id).branches[0].messages), before);
   assert.equal(boot(db).analysis.length, 1);
-  const ctx = db.getAnalysisContext('message', m1);
-  assert.equal(ctx.messages[0].content, 'أظن أن…');
+  const saved = boot(db).analysis[0];
+  assert.equal(saved.scope_id, m1);
+  assert.equal(saved.provider, 'manual');
+});
+
+test('no AI integration remains in source code', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const banned = ['requestAnalysis', 'ai_endpoint', 'ai_model', 'ai_api_key', 'ANALYSIS_PROMPTS', 'chat/completions', 'openai'];
+  for (const rel of ['electron/main.cjs', 'electron/preload.cjs', 'src/api.ts', 'src/App.tsx', 'src/Conversation.tsx']) {
+    const srcText = fs.readFileSync(path.join(root, rel), 'utf8').toLowerCase();
+    for (const b of banned) assert.ok(!srcText.includes(b), `${rel} must not contain ${b}`);
+  }
+  // db.cjs may name the legacy ai_* settings keys only inside the purge DELETE.
+  const dbSrc = fs.readFileSync(path.join(root, 'electron/db.cjs'), 'utf8');
+  assert.ok(!/requestAnalysis|ANALYSIS_PROMPTS|chat\/completions|fetch\(/i.test(dbSrc), 'db.cjs has no AI calls');
+  assert.ok(dbSrc.includes("DELETE FROM settings WHERE key IN ('ai_endpoint','ai_model','ai_api_key')"), 'db.cjs purges legacy AI settings');
+  const { METHODS } = require('../electron/db.cjs');
+  assert.ok(!METHODS.some(m => /analysis/i.test(m) && /request|generate|ai/i.test(m)), 'no AI analysis method exposed');
+});
+
+test('legacy AI settings are purged on init', async () => {
+  const db = await freshDb();
+  db.setSetting({ key: 'ai_endpoint', value: 'http://localhost:11434/v1' });
+  assert.equal(boot(db).settings.ai_endpoint, 'http://localhost:11434/v1');
+  db.seedDefaults();
+  assert.equal(boot(db).settings.ai_endpoint, undefined);
 });
 
 test('clearAll wipes user data but reseeds defaults', async () => {

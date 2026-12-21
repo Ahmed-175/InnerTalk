@@ -137,6 +137,8 @@ class InnerTalkDB {
   }
 
   seedDefaults() {
+    // InnerTalk has no AI: purge any legacy AI settings from older databases.
+    this.run("DELETE FROM settings WHERE key IN ('ai_endpoint','ai_model','ai_api_key')");
     // Idempotent: insert any missing defaults, and backfill an icon only where
     // a default has none yet. User renames/recolors of defaults are preserved.
     const t = now();
@@ -190,26 +192,6 @@ class InnerTalkDB {
       journalEntries: this.q('SELECT * FROM journal_entries ORDER BY date DESC'),
       analysis: this.q('SELECT * FROM analysis_results ORDER BY created_at DESC'),
     };
-  }
-
-  getAnalysisContext(scopeType, scopeId) {
-    const boot = this.getBootstrap();
-    const allMessages = boot.conversations.flatMap(c => c.branches.flatMap(b => b.messages.map(m => ({ ...m, branchTitle: b.title, conversationTitle: c.title }))));
-    if (scopeType === 'message') {
-      const m = allMessages.find(x => x.id === scopeId);
-      return m ? { title: m.conversationTitle, messages: [m] } : null;
-    }
-    if (scopeType === 'branch') {
-      for (const c of boot.conversations) {
-        const b = c.branches.find(x => x.id === scopeId);
-        if (b) return { title: `${c.title} — ${b.title}`, messages: b.messages };
-      }
-      return null;
-    }
-    const c = boot.conversations.find(x => x.id === scopeId);
-    if (!c) return null;
-    const main = c.branches.find(b => b.kind === 'main');
-    return { title: c.title, messages: main ? main.messages : [] };
   }
 
   /* ---------------- conversations ---------------- */

@@ -1,0 +1,60 @@
+# InnerTalk — Project Context
+
+_Last updated: Task 1 complete (AI removed). Update after every task._
+
+## Product
+
+Private, offline-first Windows desktop app for written conversations with oneself:
+**Me (أنا)** and **Myself (ذاتي)** — both written manually by the user. **Not a chatbot; no AI.**
+Arabic-first RTL editorial UI (IBM Plex Sans Arabic bundled), light/dark themes, adjustable reading font size.
+
+## Architecture
+
+| Layer | Files | Notes |
+|---|---|---|
+| Electron main | `electron/main.cjs` | Splash → main window; IPC dispatch (`innertalk:invoke`, whitelist in `electron/db.cjs`); dialogs; attachment protocol (added in Task 6) |
+| Preload | `electron/preload.cjs` | `contextIsolation`, sandbox; exposes only `window.innerTalk.invoke()` |
+| Data layer | `electron/db.cjs` | SQLite via **sql.js (WASM bundled locally, no native build)**; DB file in Electron `userData/innertalk.sqlite`; atomic rewrite after each mutation; `python`-free, fully offline |
+| Renderer | `src/App.tsx`, `src/Conversation.tsx`, `src/api.ts`, `src/styles.css` | React 19 + TS + Vite; `api.ts` is the typed IPC client |
+| Splash | `splash.html`, `public/icon.png` | Official artwork, warm off-white background |
+
+Run: `npm start` (build + Electron) · Tests: `npm test` (node:test, `tests/db.test.cjs`) ·
+Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
+
+## Data model (SQLite)
+
+- `conversations` (title, topic_id, is_journal, journal_date UNIQUE)
+- `branches` — first-class: conversation_id, parent_branch_id, origin_message_id, kind (`main`|`branch`), preset. **Main Line can never be deleted; branch messages never touch the Main Line** (FK-scoped, test-enforced).
+- `messages` — branch_id, sender (`me`|`myself`), content, position per branch; `reply_to_id` added in Task 7.
+- `topics`, `annotations` + `message_annotations` (many-to-many), `analysis_results` (manual written analysis only), `journal_entries` (one conversation per date), `settings` (key/value).
+- `attachments` — metadata only in DB; binary files live in `userData/attachments/` (Task 6).
+- 16 default annotations, **all with icons** in `public/chess/` (user artwork + hand-drawn SVGs in the same flat-circle style). `seedDefaults()` is idempotent: inserts missing defaults and backfills missing icons without overwriting user renames/recolors.
+
+## Feature status
+
+| Feature | Status |
+|---|---|
+| Conversations / topics / journal / Main Line / nested branches / tree / breadcrumbs | ✅ Working |
+| Chess annotations (16, all iconned, multiple per message) | ✅ Working |
+| Manual written analysis (saved independently) | ✅ Working |
+| AI analysis | ❌ Removed in Task 1 — no AI code, buttons, settings, or network calls; legacy `ai_*` settings purged on init |
+| Sidebar collapse | Task 4 |
+| File attachments + Markdown/code rendering | Task 6 |
+| Message replies | Task 7 |
+
+## Key decisions
+
+- sql.js over better-sqlite3: no native ABI/build step, works in dev and packaged app (WASM ships `asarUnpack`ed).
+- Renderer ↔ main only through the whitelisted `invoke(method, args)` bridge; method list in `db.cjs` (`METHODS`).
+- Deep links via URL hash: `#/c/<conversationId>/<branchId>`, `#/<view>` (used for screenshots/tests).
+- Git workflow: one branch + PR per task, merged to `main` sequentially. `gh` CLI is not installed; PRs are created/merged via the GitHub API using the locally stored git credential.
+
+## Maintenance log
+
+- **Task 1 — Remove AI completely:** ✅ Done. Removed `requestAnalysis` (main + prompts + fetch), AI buttons in workspace, AI settings UI; `getAnalysisContext` deleted; legacy `ai_endpoint/ai_model/ai_api_key` settings purged in `seedDefaults()`; manual written analysis unchanged. Tests: source-scan test forbids AI identifiers/network endpoints; purge test; 14/14 pass; production build + settings screenshot verified.
+- **Task 2 — Fix new conversation creation:** _pending_
+- **Task 3 — Annotation dropdown behavior:** _pending_
+- **Task 4 — Collapsible sidebar:** _pending_
+- **Task 5 — Message presentation redesign:** _pending_
+- **Task 6 — Attachments + Markdown/code:** _pending_
+- **Task 7 — Message replies:** _pending_

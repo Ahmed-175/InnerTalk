@@ -69,8 +69,6 @@ export const api = {
   createAnalysis: (a: { scopeType: string; scopeId: string; content: string; provider?: string }) =>
     invoke<string>('createAnalysis', a),
   deleteAnalysis: (id: string) => invoke<string>('deleteAnalysis', { id }),
-  requestAnalysis: (a: { scopeType: string; scopeId: string }) =>
-    invoke<{ available: boolean; reason?: string; id?: string; content?: string }>('requestAnalysis', a),
   setSetting: (key: string, value: string) => invoke<string>('setSetting', { key, value }),
   search: (a: { q?: string; topicId?: string | null; annotationId?: string | null; from?: string | null; to?: string | null }) =>
     invoke<SearchHit[]>('search', a),
