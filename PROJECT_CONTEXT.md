@@ -1,6 +1,6 @@
 # InnerTalk — Project Context
 
-_Last updated: Focused improvements — Fix 2 complete (annotation menu positioning). Update after every task._
+_Last updated: Focused improvements — Fix 3 complete (branch indicators). Update after every task._
 
 ## Product
 
@@ -37,6 +37,8 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 | Conversations / topics / journal / Main Line / nested branches / tree / breadcrumbs | ✅ Working |
 | Chess annotations (16, all iconned, multiple per message) | ✅ Working |
 | Annotation definitions (Arabic, in menu + cards; custom optional descriptions) | ✅ Fix 1 |
+| Annotation menu positioning (never covers the message) | ✅ Fix 2 |
+| Branch indicators under originating messages (`#` chips) | ✅ Fix 3 |
 | Manual written analysis (saved independently) | ✅ Working |
 | AI analysis | ❌ Removed in Task 1 — no AI code, buttons, settings, or network calls; legacy `ai_*` settings purged on init |
 | Sidebar collapse | ✅ Task 4 |
@@ -65,3 +67,4 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 
 - **Fix 1 — Annotation definitions:** ✅ Done. Every default label gained a short Arabic definition (`desc` in `DEFAULT_ANNOTATIONS`, `electron/db.cjs`) explaining it in personal-thinking terms for non-chess users; stored in new `annotations.description` column (fresh schema + `ALTER TABLE` migration; `seedDefaults()` backfills missing definitions without touching user renames/recolors). Definitions display inside the selection menu (`.ann-opt-desc`, also as `title` tooltip) and on management cards; custom annotations accept an optional user description at create/edit and persist it. No labels renamed/removed, icons untouched. Tests: 24/24 (all 16 defaults defined+iconned, custom description CRUD across reopen, old-DB migration backfill); screenshots verified (cards + menu).
 - **Fix 2 — Annotation menu positioning:** ✅ Done. Menu is now `position:fixed` via React portal to `document.body` (escapes sidebar/stacking-context clipping found by screenshot), anchored to its message card by pure helper `src/annPos.mjs` (`computeAnnotationMenuPosition`): prefers below, flips above when space below the scroll-area bottom is insufficient, clamps horizontally (RTL right-edge / LTR left-edge anchor, plus workspace clamp so it never overlaps the sidebar), caps height with internal scroll; repositioned on scroll/resize and re-anchored to real height after first render (`Conversation.tsx`). Original message always stays visible. Tests: 31/31 (7 unit tests for placement/flip/clamp/cramped cases in `tests/annpos.test.mjs` + 24 DB tests); screenshots verified at top and bottom of a long conversation, RTL.
+- **Fix 3 — Branch indicators under originating messages:** ✅ Done. Every message shows hashtag chips (`# عنوان الفرع`) for its **direct** child branches only (`origin_message_id === message.id`), stacked under the message inside any line (main or nested branches); clicking a chip opens that exact branch (`setBranchId`). Titles come from pure helper `src/branchTitle.mjs` (`branchDisplayTitle`): custom/preset title when set, else generated from the first ≥3-letter words of the branch's first message (markdown stripped), else «تفريعة جديدة». Derived on every render from refreshed data, so renames and first-message edits sync automatically. Replaced the old head «↳ N فرع» counter with the chips; tree/breadcrumbs untouched. Tests: 36/36 (5 unit tests for title selection/generation/fallback in `tests/branchTitle.test.mjs`); screenshots verified in Main Line (preset, generated, fallback chips) and inside a nested branch.
