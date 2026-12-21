@@ -1,6 +1,6 @@
 # InnerTalk — Project Context
 
-_Last updated: UI/UX refinements — UX1 complete (right-click context menu). Update after every task._
+_Last updated: UI/UX refinements — UX2 complete (message editor). Update after every task._
 
 ## Product
 
@@ -40,6 +40,7 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 | Annotation menu positioning (never covers the message) | ✅ Fix 2 |
 | Branch indicators under originating messages (`#` chips) | ✅ Fix 3 |
 | Message actions via right-click context menu only | ✅ UX1 |
+| Large auto-growing message editor (reading typography) | ✅ UX2 |
 | Manual written analysis (saved independently) | ✅ Working |
 | AI analysis | ❌ Removed in Task 1 — no AI code, buttons, settings, or network calls; legacy `ai_*` settings purged on init |
 | Sidebar collapse | ✅ Task 4 |
@@ -73,3 +74,4 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 ## UI/UX refinements (round 3)
 
 - **UX1 — Right-click message context menu:** ✅ Done. Hover action bar removed entirely (JSX + CSS); message actions now appear only in a right-click context menu (`onContextMenu` on the message card, skipped while editing that message so the native menu remains). Menu is a fixed portal (`document.body`), positioned at the cursor and clamped inside the window (re-clamped to its real size after render), closing on outside mousedown, Escape, scroll, blur, or resize. Editorial styling: icon+label rows (♞ تصنيف، ↩ ردّ، ↳ فرع من هنا، ✎ تعديل، ↑/↓ نقل، ✕ حذف), hairline separators before move/delete groups, red destructive item. All previous actions preserved exactly. Tests: 36/36 pass; build ✓; screenshot verified at window corner (menu fully inside, clamped) in Main Line.
+- **UX2 — Message editing experience:** ✅ Done. Inline editor is now a roomy paragraph editor (`.msg-editor` in `styles.css`): same `--reader-size` typography and 1.95 line-height as reading view, `dir=auto` (RTL/LTR), min-height 150px, auto-grows with content up to 48vh then scrolls (`autosizeEditor` + layout effect, caret placed at end on open), preserved content, واضح Save/Cancel row with shortcut hints; Ctrl/Cmd+Enter saves, Escape cancels. Tests: 36/36 pass; build ✓; screenshot verified (editor opened via context menu on a long Arabic message, height fits content).
