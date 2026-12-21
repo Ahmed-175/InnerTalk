@@ -23,7 +23,7 @@ file in the app's user-data folder (`innertalk.sqlite`).
 
 | Layer | Where | Notes |
 |---|---|---|
-| Shell | `electron/main.cjs` | Electron main process: splash window → main window, restricted IPC bridge, optional AI analysis calls |
+| Shell | `electron/main.cjs` | Electron main process: splash window → main window, restricted IPC bridge |
 | Bridge | `electron/preload.cjs` | `contextIsolation: true`, sandbox on, only `window.innerTalk.invoke()` exposed |
 | Data | `electron/db.cjs` | SQLite via sql.js (WASM, bundled locally — no native build step, works fully offline). Atomic file rewrite after every mutation |
 | Renderer | `src/` | React + TypeScript + Vite. Editorial Arabic-first UI (RTL), IBM Plex Sans Arabic bundled via Fontsource |
@@ -49,17 +49,14 @@ keeps the branch content.
 - **Annotations** — 16 seeded chess-inspired labels (Brilliant … To Explore, plus Book Move and Missed Move), **every one with its own icon** in `public/chess/`: the project's chess artwork (brilliant `!!`, great `!`, best star, book, missed ×, blunder `??`, inaccuracy `?!`, mistake `?`) and new SVGs drawn in the same flat-circle style for excellent, good, interesting, important, question, contradiction, unclear and to-explore. Multiple labels per message; full create/rename/recolor/delete for custom labels.
 - **Journal (اليوميات)** — prominent «ابدأ يومًا جديدًا», one entry per date (DB-enforced), month calendar navigation, previous-entries list. Journal entries are conversations: branches, labels and analysis all work inside them.
 - **Search** — across messages, conversations, branches, journals and analyses, filtered by topic, annotation and date range.
-- **Analysis** — message/branch/conversation scopes, saved independently, never modifies messages. Two sources:
-  - *Written analysis* — your own notes, saved from the conversation workspace.
-  - *Local AI (optional)* — configure an OpenAI-compatible endpoint + model in Settings (e.g. Ollama/LM Studio). Nothing is ever sent unless you press “Analyze”, and **no analysis is ever fabricated**: with no provider configured the app says so and saves nothing.
+- **Analysis** — message/branch/conversation scopes, saved independently, never modifies messages. Analysis is **written by the user only** — InnerTalk has no AI and makes no network calls of any kind.
 - **Settings** — reading font size (18–28px, live), light/dark themes, Arabic/English (full RTL/LTR flip), JSON export/import, `.sqlite` backup, complete data erase.
 - **Splash screen** — the official InnerTalk icon on a warm off-white background, shown only during initialization.
 
 ## Privacy
 
 Local-first by design: no telemetry, no accounts, no cloud sync, no network calls
-except an AI endpoint *you* configure and explicitly invoke. Export/backup/restore
-any time from Settings.
+at all. Export/backup/restore any time from Settings.
 
 ## Project layout
 

@@ -35,8 +35,6 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [editText, setEditText] = useState('');
   const [showAnalysisForm, setShowAnalysisForm] = useState(false);
   const [analysisText, setAnalysisText] = useState('');
-  const [aiBusy, setAiBusy] = useState('');
-  const [aiNotice, setAiNotice] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { setTitle(conv.title); }, [conv.id, conv.title]);
@@ -105,18 +103,6 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
     await refresh();
     setBranchId(id);
     toast(en ? 'Branch created — the main line is untouched.' : 'أُنشئ الفرع — الخط الرئيسي لم يتغيّر.');
-  };
-
-  const requestAi = async (scopeType: 'message' | 'branch' | 'conversation', scopeId: string) => {
-    setAiBusy(`${scopeType}:${scopeId}`); setAiNotice('');
-    try {
-      const r = await api.requestAnalysis({ scopeType, scopeId });
-      if (!r.available) setAiNotice(r.reason || (en ? 'No AI provider configured.' : 'لا يوجد مزوّد ذكاء اصطناعي مُعدّ.'));
-      else toast(en ? 'Analysis saved.' : 'حُفظ التحليل.');
-      await refresh();
-    } catch (e) {
-      setAiNotice(String(e));
-    } finally { setAiBusy(''); }
   };
 
   const branchCountFor = (m: Message) => conv.branches.filter(b => b.origin_message_id === m.id).length;
@@ -262,7 +248,6 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                 <div className="msg-actions">
                   <button onClick={() => setAnnFor(annFor === m.id ? null : m.id)}>{en ? 'Label' : 'تصنيف'}</button>
                   <button onClick={() => { setBranchFrom(m); setPreset('why-right'); }}>{en ? 'Branch ↳' : 'فرع ↳'}</button>
-                  <button onClick={async () => { await requestAi('message', m.id); }}>{en ? 'Analyze' : 'تحليل'}</button>
                   <button onClick={() => { setEditing(m.id); setEditText(m.content); }}>{en ? 'Edit' : 'تعديل'}</button>
                   <button onClick={async () => { await api.moveMessage(m.id, 'up'); await refresh(); }} title={en ? 'Move up' : 'نقل لأعلى'}>↑</button>
                   <button onClick={async () => { await api.moveMessage(m.id, 'down'); await refresh(); }} title={en ? 'Move down' : 'نقل لأسفل'}>↓</button>
@@ -307,19 +292,11 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
               <div className="thread-head" style={{ borderBottomWidth: 1 }}>
                 <h2 style={{ fontSize: 20 }}>{en ? 'Analysis' : 'التحليل'}</h2>
                 <span style={{ display: 'flex', gap: 8 }}>
-                  <button className="btn small" disabled={aiBusy !== ''} onClick={() => requestAi('branch', branch.id)}>
-                    {aiBusy === `branch:${branch.id}` ? (en ? 'Analyzing…' : 'جارٍ التحليل…') : (en ? 'Analyze branch with AI' : 'تحليل الفرع بالذكاء الاصطناعي')}
-                  </button>
-                  <button className="btn small" disabled={aiBusy !== ''} onClick={() => requestAi('conversation', conv.id)}>
-                    {aiBusy === `conversation:${conv.id}` ? (en ? 'Analyzing…' : 'جارٍ التحليل…') : (en ? 'Analyze conversation' : 'تحليل المحادثة')}
-                  </button>
                   <button className="btn small" onClick={() => setShowAnalysisForm(s => !s)}>
                     {en ? 'Add written analysis' : 'إضافة تحليل مكتوب'}
                   </button>
                 </span>
               </div>
-
-              {aiNotice && <div className="notice warn" role="status">{aiNotice}</div>}
 
               {showAnalysisForm && (
                 <div style={{ marginTop: 16 }}>
