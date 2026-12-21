@@ -117,6 +117,9 @@ export default function App() {
     );
   }
 
+  const sidebarCollapsed = data.settings.sidebar_collapsed === '1';
+  const toggleSidebar = async () => { await set('sidebar_collapsed', sidebarCollapsed ? '0' : '1'); };
+
   const openConv = data.conversations.find(c => c.id === openConvId);
   const todayId = data.journalEntries.find(j => j.date === todayLocal())?.conversation_id;
   const regular = data.conversations.filter(c => !c.is_journal);
@@ -129,11 +132,11 @@ export default function App() {
   };
 
   return (
-    <div className="app">
+    <div className={`app ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <aside className="sidebar">
         <div className="brand">
           <img src="./icon.png" alt="InnerTalk" />
-          <div>
+          <div className="brand-text">
             <div className="name">InnerTalk</div>
             <div className="sub">{en ? 'A notebook for thinking' : 'دفتر للتفكير والحوار مع النفس'}</div>
           </div>
@@ -143,11 +146,12 @@ export default function App() {
           {NAV.map(n => (
             <button
               key={n.id}
+              title={en ? n.en : n.ar}
               className={view === n.id || (view === 'conversation' && n.id === 'conversations') ? 'active' : ''}
               onClick={() => setView(n.id)}
             >
               <span className="ico">{n.ico}</span>
-              {en ? n.en : n.ar}
+              <span className="nav-lbl">{en ? n.en : n.ar}</span>
               {n.id === 'conversations' && <span className="count">{regular.length}</span>}
               {n.id === 'journal' && <span className="count">{journals.length}</span>}
               {n.id === 'analysis' && <span className="count">{data.analysis.length}</span>}
@@ -155,11 +159,20 @@ export default function App() {
           ))}
         </nav>
 
-        <button className="today-btn-side" onClick={() => void openTodayJournal()}>
-          {todayId ? (en ? 'Open today’s journal' : 'افتح يوميات اليوم') : (en ? 'Start a new day' : 'ابدأ يومًا جديدًا')}
+        <button className="today-btn-side" title={en ? 'Journal' : 'اليوميات'} onClick={() => void openTodayJournal()}>
+          {sidebarCollapsed ? '☀' : (todayId ? (en ? 'Open today’s journal' : 'افتح يوميات اليوم') : (en ? 'Start a new day' : 'ابدأ يومًا جديدًا'))}
         </button>
-        <button className="new-conv-side" onClick={() => void quickCreate()}>
-          + {en ? 'New conversation' : 'محادثة جديدة'}
+        <button className="new-conv-side" title={en ? 'New conversation' : 'محادثة جديدة'} onClick={() => void quickCreate()}>
+          {sidebarCollapsed ? '+' : `+ ${en ? 'New conversation' : 'محادثة جديدة'}`}
+        </button>
+        <button
+          className="sidebar-toggle"
+          onClick={() => void toggleSidebar()}
+          title={sidebarCollapsed ? (en ? 'Expand sidebar' : 'توسيع الشريط') : (en ? 'Collapse sidebar' : 'طيّ الشريط')}
+          aria-label={sidebarCollapsed ? (en ? 'Expand sidebar' : 'توسيع الشريط') : (en ? 'Collapse sidebar' : 'طيّ الشريط')}
+        >
+          <span className="toggle-arrow">{sidebarCollapsed ? (en ? '»' : '«') : (en ? '«' : '»')}</span>
+          {!sidebarCollapsed && <span>{en ? 'Collapse sidebar' : 'طيّ الشريط'}</span>}
         </button>
 
         <div className="foot">

@@ -277,6 +277,21 @@ test('annotation add/remove persists after reopen', async () => {
   assert.deepEqual(msg.annotationIds, [a2.id], 'removal survives restart');
 });
 
+test('sidebar_collapsed preference persists after reopen', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 't.sqlite');
+  const db = new InnerTalkDB(file);
+  await db.init();
+  db.setSetting({ key: 'sidebar_collapsed', value: '1' });
+  const db2 = new InnerTalkDB(file);
+  await db2.init();
+  assert.equal(boot(db2).settings.sidebar_collapsed, '1');
+  db2.setSetting({ key: 'sidebar_collapsed', value: '0' });
+  const db3 = new InnerTalkDB(file);
+  await db3.init();
+  assert.equal(boot(db3).settings.sidebar_collapsed, '0');
+});
+
 test('clearAll wipes user data but reseeds defaults', async () => {
   const db = await freshDb();
   db.createConversation({ title: 'سيمسح' });
