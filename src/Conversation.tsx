@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { computeAnnotationMenuPosition, type AnnMenuPosition } from './annPos.mjs';
 import { api, excerpt, fmtDate, type Attachment, type Bootstrap, type Branch, type Conversation as Conv, type Message, type PendingAttachment } from './api';
 import MessageBody from './MessageBody';
+import { branchDisplayTitle } from './branchTitle.mjs';
 
 const fmtSize = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 
@@ -201,7 +202,8 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
     toast(en ? 'Branch created — the main line is untouched.' : 'أُنشئ الفرع — الخط الرئيسي لم يتغيّر.');
   };
 
-  const branchCountFor = (m: Message) => conv.branches.filter(b => b.origin_message_id === m.id).length;
+  // Direct child branches of a message (originated from it — not all descendants).
+  const directChildrenOf = (m: Message) => conv.branches.filter(b => b.origin_message_id === m.id);
 
   const jumpToMessage = (id: string) => {
     document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -326,12 +328,6 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                       );
                     })}
                   </span>
-                  {branchCountFor(m) > 0 && (
-                    <button className="branch-count" onClick={() => {
-                      const kids = conv.branches.filter(b => b.origin_message_id === m.id);
-                      if (kids[0]) setBranchId(kids[0].id);
-                    }}>↳ {branchCountFor(m)} {en ? 'branch(es)' : 'فرع'}</button>
-                  )}
                 </div>
 
                 {editing === m.id ? (
@@ -376,6 +372,16 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                               if (err) toast(err);
                             }}>{en ? 'Open' : 'فتح'}</button>
                           </div>
+                        ))}
+                      </div>
+                    )}
+                    {directChildrenOf(m).length > 0 && (
+                      <div className="branch-tags">
+                        {directChildrenOf(m).map(b => (
+                          <button
+                            key={b.id} className="branch-tag" onClick={() => setBranchId(b.id)}
+                            title={en ? 'Open this branch' : 'فتح هذا الفرع'}
+                          ># {branchDisplayTitle(b, en)}</button>
                         ))}
                       </div>
                     )}
