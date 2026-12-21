@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { computeAnnotationMenuPosition, type AnnMenuPosition } from './annPos.mjs';
 import { api, excerpt, fmtDate, type Attachment, type Bootstrap, type Branch, type Conversation as Conv, type Message, type PendingAttachment } from './api';
 import MessageBody from './MessageBody';
 
@@ -34,6 +36,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [customTitle, setCustomTitle] = useState('');
   const [showTree, setShowTree] = useState(true);
   const [annFor, setAnnFor] = useState<string | null>(null);
+  const [annPos, setAnnPos] = useState<AnnMenuPosition | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
   const [showAnalysisForm, setShowAnalysisForm] = useState(false);
@@ -44,6 +47,65 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [flashId, setFlashId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const annPopRef = useRef<HTMLDivElement>(null);
+
+  // Annotation menu positioning: anchored below/above its message card,
+  // clamped inside the scroll area, repositioned on scroll/resize so the
+  // original message always stays visible.
+  const computeFor = (mid: string, prefH?: number): AnnMenuPosition | null => {
+    const el = document.getElementById(`msg-${mid}`);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const scroller = el.closest('.ws-scroll') as HTMLElement | null;
+    const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight;
+    const p = computeAnnotationMenuPosition(
+      { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+      { width: window.innerWidth, height: bottomLimit },
+      document.documentElement.dir === 'rtl',
+      330,
+      prefH,
+    );
+    // Keep the menu inside the writing area (never over the sidebar).
+    const mainEl = el.closest('.ws-main') as HTMLElement | null;
+    if (mainEl) {
+      const mr = mainEl.getBoundingClientRect();
+      if (mr.width > p.width + 16) {
+        p.left = Math.max(mr.left + 8, Math.min(p.left, mr.right - p.width - 8));
+      }
+    }
+    return p;
+  };
+  const openAnnFor = (m: Message) => {
+    if (annFor === m.id) { setAnnFor(null); return; }
+    const p = computeFor(m.id);
+    if (p) setAnnPos(p);
+    setAnnFor(m.id);
+  };
+
+  // After first render, re-anchor using the menu's real height.
+  useLayoutEffect(() => {
+    if (!annFor || !annPopRef.current) return;
+    const p = computeFor(annFor, annPopRef.current.offsetHeight);
+    if (p && (!annPos || Math.abs(p.top - annPos.top) > 2 || Math.abs(p.maxHeight - annPos.maxHeight) > 2)) {
+      setAnnPos(p);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [annFor]);
+
+  // Keep the menu glued to its message while scrolling/resizing.
+  useEffect(() => {
+    if (!annFor) return;
+    const reposition = () => {
+      const p = computeFor(annFor, annPopRef.current?.offsetHeight);
+      if (p) setAnnPos(p);
+    };
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
+    return () => {
+      window.removeEventListener('resize', reposition);
+      window.removeEventListener('scroll', reposition, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [annFor]);
 
   // Close the annotation popover on outside click or Escape.
   useEffect(() => {
@@ -321,7 +383,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                 )}
 
                 <div className="msg-actions">
-                  <button onMouseDown={e => e.stopPropagation()} onClick={() => setAnnFor(annFor === m.id ? null : m.id)}>{en ? 'Label' : 'تصنيف'}</button>
+                  <button onMouseDown={e => e.stopPropagation()} onClick={() => openAnnFor(m)}>{en ? 'Label' : 'تصنيف'}</button>
                   <button onClick={() => setReplyTo(m)}>{en ? 'Reply' : 'ردّ'}</button>
                   <button onClick={() => { setBranchFrom(m); setPreset('why-right'); }}>{en ? 'Branch ↳' : 'فرع ↳'}</button>
                   <button onClick={() => { setEditing(m.id); setEditText(m.content); }}>{en ? 'Edit' : 'تعديل'}</button>
@@ -334,8 +396,9 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                   }}>{en ? 'Delete' : 'حذف'}</button>
                 </div>
 
-                {annFor === m.id && (
-                  <div className="ann-pop" ref={annPopRef} onMouseDown={e => e.stopPropagation()}>
+                {annFor === m.id && createPortal(
+                  <div className="ann-pop" ref={annPopRef} onMouseDown={e => e.stopPropagation()}
+                    style={annPos ? { top: annPos.top, left: annPos.left, width: annPos.width, maxHeight: annPos.maxHeight } : undefined}>
                     <h4>{en ? 'Labels — several allowed; tap again to remove' : 'التصنيفات — يمكن اختيار أكثر من واحد؛ انقر مجددًا للإزالة'}</h4>
                     {data.annotations.map(a => {
                       const on = m.annotationIds.includes(a.id);
@@ -352,8 +415,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                         </button>
                       );
                     })}
-                  </div>
-                )}
+                  </div>, document.body)}
 
                 {msgAnalysisFor(m.id).map(a => (
                   <div key={a.id} className="analysis-box" style={{ marginTop: 12 }}>
