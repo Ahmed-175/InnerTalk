@@ -10,7 +10,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "npm run build && electron electron/main.cjs",
     "start:dev": "cross-env INNERTALK_DEV=1 electron electron/main.cjs",
-    "test": "node --test tests/db.test.cjs",
+    "test": "node --test tests/db.test.cjs tests/annpos.test.mjs",
     "dist": "npm run build && electron-builder"
   },
   "dependencies": {
