@@ -251,6 +251,32 @@ test('new conversation: with topic keeps its topic after reopen', async () => {
   assert.equal(conv(db2, id).topic_id, topicId);
 });
 
+test('annotation add/remove persists after reopen', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 't.sqlite');
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const b = boot(db);
+  const id = db.createConversation({ title: 'ثبات التصنيفات' });
+  const main = mainOf(conv(db, id));
+  const m1 = db.addMessage({ branchId: main.id, sender: 'me', content: 'رسالة مُصنّفة' });
+  const a1 = b.annotations.find(a => a.name === 'Brilliant');
+  const a2 = b.annotations.find(a => a.name === 'Question');
+  db.toggleMessageAnnotation({ messageId: m1, annotationId: a1.id });
+  db.toggleMessageAnnotation({ messageId: m1, annotationId: a2.id });
+
+  const db2 = new InnerTalkDB(file);
+  await db2.init();
+  let msg = conv(db2, id).branches[0].messages[0];
+  assert.deepEqual(new Set(msg.annotationIds), new Set([a1.id, a2.id]), 'both labels survive restart');
+
+  db2.toggleMessageAnnotation({ messageId: m1, annotationId: a1.id }); // remove one
+  const db3 = new InnerTalkDB(file);
+  await db3.init();
+  msg = conv(db3, id).branches[0].messages[0];
+  assert.deepEqual(msg.annotationIds, [a2.id], 'removal survives restart');
+});
+
 test('clearAll wipes user data but reseeds defaults', async () => {
   const db = await freshDb();
   db.createConversation({ title: 'سيمسح' });

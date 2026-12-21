@@ -59,6 +59,11 @@ function createMainWindow() {
     if (shot) {
       setTimeout(async () => {
         try {
+          const evalJs = process.env.INNERTALK_EVAL;
+          if (evalJs) {
+            await mainWindow.webContents.executeJavaScript(evalJs).catch(e => console.error('eval failed', e));
+            await new Promise(r => setTimeout(r, 900));
+          }
           const img = await mainWindow.webContents.capturePage();
           fs.writeFileSync(shot, img.toPNG());
         } catch (e) { console.error('screenshot failed', e); }
