@@ -501,7 +501,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
             <div ref={endRef} />
 
             {/* branch + conversation analysis */}
-            <div style={{ marginTop: 40 }}>
+            <div style={{ marginTop: 24 }}>
               <div className="thread-head" style={{ borderBottomWidth: 1 }}>
                 <h2 style={{ fontSize: 20 }}>{en ? 'Analysis' : 'التحليل'}</h2>
                 <span style={{ display: 'flex', gap: 8 }}>
