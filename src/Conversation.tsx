@@ -40,6 +40,26 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [annPos, setAnnPos] = useState<AnnMenuPosition | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
+  const editRef = useRef<HTMLTextAreaElement>(null);
+
+  // Auto-grow the message editor to fit its content (capped, then scrolls).
+  const autosizeEditor = () => {
+    const el = editRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, window.innerHeight * 0.48)}px`;
+  };
+  useLayoutEffect(() => {
+    if (!editing) return;
+    autosizeEditor();
+    const el = editRef.current;
+    if (el) {
+      el.focus();
+      const end = el.value.length;
+      try { el.setSelectionRange(end, end); } catch { /* noop */ }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
   const [showAnalysisForm, setShowAnalysisForm] = useState(false);
   const [analysisText, setAnalysisText] = useState('');
   const [pending, setPending] = useState<PendingAttachment[]>([]);
@@ -377,12 +397,25 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
 
                 {editing === m.id ? (
                   <div className="msg-edit">
-                    <textarea className="textarea" dir="auto" value={editText} onChange={e => setEditText(e.target.value)} autoFocus />
-                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <textarea
+                      ref={editRef} className="textarea msg-editor" dir="auto" value={editText}
+                      onChange={e => { setEditText(e.target.value); autosizeEditor(); }}
+                      onKeyDown={e => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                          e.preventDefault();
+                          void (async () => { await api.updateMessage({ id: m.id, content: editText }); setEditing(null); await refresh(); })();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditing(null);
+                        }
+                      }}
+                    />
+                    <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center' }}>
                       <button className="btn small primary" onClick={async () => { await api.updateMessage({ id: m.id, content: editText }); setEditing(null); await refresh(); }}>
                         {en ? 'Save' : 'حفظ'}
                       </button>
                       <button className="btn small" onClick={() => setEditing(null)}>{en ? 'Cancel' : 'إلغاء'}</button>
+                      <span style={{ fontSize: 12.5, color: 'var(--faint)' }}><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {en ? 'save' : 'للحفظ'} · <span className="kbd">Esc</span> {en ? 'cancel' : 'للإلغاء'}</span>
                     </div>
                   </div>
                 ) : (

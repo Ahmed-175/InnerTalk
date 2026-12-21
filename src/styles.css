@@ -274,6 +274,12 @@ input[type='range'] { accent-color: var(--olive); }
 .ctx-item.danger:hover { background: var(--danger-soft); color: var(--danger); }
 .ctx-sep { height: 1px; background: var(--line); margin: 5px 8px; }
 .msg-edit textarea { width: 100%; resize: vertical; min-height: 110px; }
+/* Message editor: same typography as reading view, roomy, auto-growing. */
+.msg-editor {
+  font-size: var(--reader-size); line-height: 1.95;
+  padding: 16px 18px; min-height: 150px; max-height: 48vh;
+  resize: none; overflow-y: auto; background: var(--surface);
+}
 .branch-tags { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
 .branch-tag {
   font-size: 13.5px; font-weight: 600; line-height: 1.8;
