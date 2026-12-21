@@ -1,0 +1,471 @@
+'use strict';
+/**
+ * InnerTalk data layer — SQLite (sql.js/WASM, bundled locally, fully offline).
+ * The database file lives in the user's app-data folder and is rewritten
+ * atomically after every mutation.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const uid = () => crypto.randomUUID();
+const now = () => new Date().toISOString();
+
+const DEFAULT_ANNOTATIONS = [
+  { key: 'brilliant',   name: 'Brilliant',   nameAr: 'رائع',      color: '#2a9d8f', icon: 'chess/brilliant.webp' },
+  { key: 'great',       name: 'Great',       nameAr: 'عظيم',      color: '#7ba0c4', icon: 'chess/great.gif' },
+  { key: 'best',        name: 'Best',        nameAr: 'الأفضل',    color: '#7cb342', icon: 'chess/best.webp' },
+  { key: 'excellent',   name: 'Excellent',   nameAr: 'ممتاز',     color: '#43a37c', icon: 'chess/excellent.svg' },
+  { key: 'good',        name: 'Good',        nameAr: 'جيد',       color: '#7fb069', icon: 'chess/good.svg' },
+  { key: 'book',        name: 'Book Move',   nameAr: 'نقلة نظرية', color: '#a0815c', icon: 'chess/book.webp' },
+  { key: 'interesting', name: 'Interesting', nameAr: 'مثير للاهتمام', color: '#7d8aa0', icon: 'chess/interesting.svg' },
+  { key: 'important',   name: 'Important',   nameAr: 'مهم',       color: '#bd8438', icon: 'chess/important.svg' },
+  { key: 'inaccuracy',  name: 'Inaccuracy',  nameAr: 'عدم دقة',   color: '#e8b93e', icon: 'chess/inaccuracy.webp' },
+  { key: 'mistake',     name: 'Mistake',     nameAr: 'خطأ',       color: '#f2a154', icon: 'chess/mistake.webp' },
+  { key: 'missed',      name: 'Missed Move', nameAr: 'فرصة ضائعة', color: '#e07a5f', icon: 'chess/missed.webp' },
+  { key: 'blunder',     name: 'Blunder',     nameAr: 'خطأ جسيم',  color: '#d64541', icon: 'chess/blunder.webp' },
+  { key: 'question',    name: 'Question',    nameAr: 'سؤال',      color: '#6d7f9e', icon: 'chess/question.svg' },
+  { key: 'contradiction', name: 'Contradiction', nameAr: 'تناقض', color: '#9e5b72', icon: 'chess/contradiction.svg' },
+  { key: 'unclear',     name: 'Unclear',     nameAr: 'غير واضح',  color: '#8d8578', icon: 'chess/unclear.svg' },
+  { key: 'to-explore',  name: 'To Explore',  nameAr: 'للاستكشاف', color: '#4f7a7d', icon: 'chess/explore.svg' },
+];
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS topics (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, color TEXT NOT NULL DEFAULT '#6b7250', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, topic_id TEXT REFERENCES topics(id) ON DELETE SET NULL,
+  is_journal INTEGER NOT NULL DEFAULT 0, journal_date TEXT UNIQUE,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS branches (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  parent_branch_id TEXT REFERENCES branches(id) ON DELETE CASCADE,
+  origin_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+  title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'branch', preset TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+  sender TEXT NOT NULL CHECK (sender IN ('me','myself')),
+  content TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS annotations (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT, color TEXT NOT NULL DEFAULT '#6b7250',
+  icon TEXT, is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS message_annotations (
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  annotation_id TEXT NOT NULL REFERENCES annotations(id) ON DELETE CASCADE,
+  PRIMARY KEY (message_id, annotation_id)
+);
+CREATE TABLE IF NOT EXISTS analysis_results (
+  id TEXT PRIMARY KEY, scope_type TEXT NOT NULL CHECK (scope_type IN ('message','branch','conversation')),
+  scope_id TEXT NOT NULL, provider TEXT NOT NULL DEFAULT 'manual', content TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS journal_entries (
+  date TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_messages_branch ON messages(branch_id, position);
+CREATE INDEX IF NOT EXISTS idx_branches_conv ON branches(conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_analysis_scope ON analysis_results(scope_type, scope_id);
+`;
+
+class InnerTalkDB {
+  constructor(filePath) {
+    this.filePath = filePath;
+    this.db = null;
+    this.ready = null;
+  }
+
+  async init() {
+    const initSqlJs = require('sql.js');
+    let wasmPath = path.join(path.dirname(require.resolve('sql.js')), 'sql-wasm.wasm');
+    // In the packaged app the wasm ships unpacked from the asar archive.
+    if (wasmPath.includes('.asar') && !wasmPath.includes('.asar.unpacked')) {
+      const unpacked = wasmPath.replace('.asar', '.asar.unpacked');
+      if (fs.existsSync(unpacked)) wasmPath = unpacked;
+    }
+    const SQL = await initSqlJs({ locateFile: () => wasmPath });
+    let data = null;
+    if (this.filePath && fs.existsSync(this.filePath)) {
+      data = fs.readFileSync(this.filePath);
+      if (data.length === 0) data = null;
+    }
+    this.db = new SQL.Database(data);
+    this.db.exec('PRAGMA foreign_keys = ON;');
+    this.db.exec(SCHEMA);
+    this.seedDefaults();
+    this.persist();
+    return this;
+  }
+
+  persist() {
+    if (!this.filePath || !this.db) return;
+    const bytes = this.db.export();
+    const tmp = `${this.filePath}.tmp`;
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+    fs.writeFileSync(tmp, Buffer.from(bytes));
+    fs.renameSync(tmp, this.filePath);
+  }
+
+  q(sql, params = []) {
+    const stmt = this.db.prepare(sql);
+    const rows = [];
+    try {
+      stmt.bind(params);
+      while (stmt.step()) rows.push(stmt.getAsObject());
+    } finally { stmt.free(); }
+    return rows;
+  }
+
+  run(sql, params = []) {
+    const stmt = this.db.prepare(sql);
+    try { stmt.run(params); } finally { stmt.free(); }
+  }
+
+  one(sql, params = []) { return this.q(sql, params)[0] || null; }
+
+  touchConversation(id) {
+    if (id) this.run('UPDATE conversations SET updated_at=? WHERE id=?', [now(), id]);
+  }
+
+  seedDefaults() {
+    // Idempotent: insert any missing defaults, and backfill an icon only where
+    // a default has none yet. User renames/recolors of defaults are preserved.
+    const t = now();
+    for (const a of DEFAULT_ANNOTATIONS) {
+      const id = `ann-${a.key}`;
+      const existing = this.one('SELECT * FROM annotations WHERE id=?', [id]);
+      if (!existing) {
+        this.run('INSERT INTO annotations(id,name,name_ar,color,icon,is_default,created_at) VALUES(?,?,?,?,?,1,?)',
+          [id, a.name, a.nameAr, a.color, a.icon, t]);
+      } else if (!existing.icon && a.icon) {
+        this.run('UPDATE annotations SET icon=? WHERE id=?', [a.icon, id]);
+      }
+    }
+    const defaultTopics = ['فلسفة', 'تطوير الذات', 'الجامعة', 'العلاقات', 'علم النفس', 'خطط مستقبلية', 'أفكار عابرة'];
+    const tc = this.one('SELECT COUNT(*) AS c FROM topics').c;
+    if (tc === 0) {
+      const t = now();
+      for (const name of defaultTopics) this.run('INSERT INTO topics(id,name,color,created_at) VALUES(?,?,?,?)', [uid(), name, '#6b7250', t]);
+    }
+  }
+
+  /* ---------------- bootstrap ---------------- */
+  getBootstrap() {
+    const topics = this.q('SELECT * FROM topics ORDER BY created_at, name');
+    const annotations = this.q('SELECT * FROM annotations ORDER BY is_default DESC, created_at, name')
+      .map(a => ({ ...a, isDefault: !!a.is_default, nameAr: a.name_ar }));
+    const conversations = this.q('SELECT * FROM conversations ORDER BY updated_at DESC');
+    const branches = this.q('SELECT * FROM branches ORDER BY created_at');
+    const messages = this.q('SELECT * FROM messages ORDER BY branch_id, position, created_at');
+    const links = this.q('SELECT * FROM message_annotations');
+    const byMessage = new Map();
+    for (const l of links) {
+      if (!byMessage.has(l.message_id)) byMessage.set(l.message_id, []);
+      byMessage.get(l.message_id).push(l.annotation_id);
+    }
+    const msgMap = new Map(messages.map(m => [m.id, { ...m, annotationIds: byMessage.get(m.id) || [] }]));
+    const branchMap = new Map(branches.map(b => [b.id, { ...b, messages: [] }]));
+    for (const m of messages) {
+      const b = branchMap.get(m.branch_id);
+      if (b) b.messages.push(msgMap.get(m.id));
+    }
+    const convs = conversations.map(c => ({
+      ...c,
+      isJournal: !!c.is_journal,
+      branches: branches.filter(b => b.conversation_id === c.id).map(b => branchMap.get(b.id)),
+    }));
+    const settings = {};
+    for (const s of this.q('SELECT * FROM settings')) settings[s.key] = s.value;
+    return {
+      topics, annotations, conversations: convs, settings,
+      journalEntries: this.q('SELECT * FROM journal_entries ORDER BY date DESC'),
+      analysis: this.q('SELECT * FROM analysis_results ORDER BY created_at DESC'),
+    };
+  }
+
+  getAnalysisContext(scopeType, scopeId) {
+    const boot = this.getBootstrap();
+    const allMessages = boot.conversations.flatMap(c => c.branches.flatMap(b => b.messages.map(m => ({ ...m, branchTitle: b.title, conversationTitle: c.title }))));
+    if (scopeType === 'message') {
+      const m = allMessages.find(x => x.id === scopeId);
+      return m ? { title: m.conversationTitle, messages: [m] } : null;
+    }
+    if (scopeType === 'branch') {
+      for (const c of boot.conversations) {
+        const b = c.branches.find(x => x.id === scopeId);
+        if (b) return { title: `${c.title} — ${b.title}`, messages: b.messages };
+      }
+      return null;
+    }
+    const c = boot.conversations.find(x => x.id === scopeId);
+    if (!c) return null;
+    const main = c.branches.find(b => b.kind === 'main');
+    return { title: c.title, messages: main ? main.messages : [] };
+  }
+
+  /* ---------------- conversations ---------------- */
+  createConversation({ title, topicId = null, isJournal = 0, journalDate = null }) {
+    const id = uid(), t = now();
+    this.run('INSERT INTO conversations(id,title,topic_id,is_journal,journal_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+      [id, title || 'محادثة جديدة', topicId, isJournal ? 1 : 0, journalDate, t, t]);
+    this.run("INSERT INTO branches(id,conversation_id,parent_branch_id,origin_message_id,title,kind,created_at) VALUES(?,?,NULL,NULL,'الخط الرئيسي','main',?)",
+      [uid(), id, t]);
+    if (isJournal && journalDate) this.run('INSERT INTO journal_entries(date,conversation_id) VALUES(?,?)', [journalDate, id]);
+    this.persist();
+    return id;
+  }
+
+  updateConversation({ id, title, topicId }) {
+    const c = this.one('SELECT * FROM conversations WHERE id=?', [id]);
+    if (!c) throw new Error('المحادثة غير موجودة');
+    this.run('UPDATE conversations SET title=?, topic_id=?, updated_at=? WHERE id=?',
+      [title ?? c.title, topicId !== undefined ? topicId : c.topic_id, now(), id]);
+    this.persist(); return id;
+  }
+
+  deleteConversation({ id }) {
+    this.run('DELETE FROM conversations WHERE id=?', [id]);
+    this.persist(); return id;
+  }
+
+  /* ---------------- journal ---------------- */
+  getOrCreateJournal({ date }) {
+    const existing = this.one('SELECT * FROM journal_entries WHERE date=?', [date]);
+    if (existing) return existing.conversation_id;
+    const byConv = this.one('SELECT id FROM conversations WHERE journal_date=?', [date]);
+    if (byConv) {
+      this.run('INSERT OR IGNORE INTO journal_entries(date,conversation_id) VALUES(?,?)', [date, byConv.id]);
+      this.persist();
+      return byConv.id;
+    }
+    return this.createConversation({ title: `يوميات ${date}`, isJournal: 1, journalDate: date });
+  }
+
+  /* ---------------- topics ---------------- */
+  createTopic({ name, color = '#6b7250' }) {
+    const id = uid();
+    this.run('INSERT INTO topics(id,name,color,created_at) VALUES(?,?,?,?)', [id, name.trim(), color, now()]);
+    this.persist(); return id;
+  }
+  updateTopic({ id, name, color }) {
+    const t = this.one('SELECT * FROM topics WHERE id=?', [id]);
+    if (!t) throw new Error('الموضوع غير موجود');
+    this.run('UPDATE topics SET name=?, color=? WHERE id=?', [name ?? t.name, color ?? t.color, id]);
+    this.persist(); return id;
+  }
+  deleteTopic({ id }) { this.run('DELETE FROM topics WHERE id=?', [id]); this.persist(); return id; }
+
+  /* ---------------- branches ---------------- */
+  createBranch({ conversationId, parentBranchId, originMessageId, title, preset = null }) {
+    const conv = this.one('SELECT id FROM conversations WHERE id=?', [conversationId]);
+    if (!conv) throw new Error('المحادثة غير موجودة');
+    let parent = parentBranchId || null;
+    if (!parent && originMessageId) {
+      const m = this.one('SELECT branch_id FROM messages WHERE id=?', [originMessageId]);
+      if (m) parent = m.branch_id;
+    }
+    const id = uid();
+    this.run('INSERT INTO branches(id,conversation_id,parent_branch_id,origin_message_id,title,kind,preset,created_at) VALUES(?,?,?,?,?,?,?,?)',
+      [id, conversationId, parent, originMessageId || null, title || 'فرع جديد', 'branch', preset, now()]);
+    this.touchConversation(conversationId);
+    this.persist(); return id;
+  }
+
+  renameBranch({ id, title }) {
+    this.run('UPDATE branches SET title=? WHERE id=?', [title, id]);
+    this.persist(); return id;
+  }
+
+  deleteBranch({ id }) {
+    const b = this.one('SELECT * FROM branches WHERE id=?', [id]);
+    if (!b) throw new Error('الفرع غير موجود');
+    if (b.kind === 'main') throw new Error('لا يمكن حذف الخط الرئيسي');
+    // FK cascades remove nested branches + their messages; origin refs are nulled.
+    this.run('DELETE FROM branches WHERE id=?', [id]);
+    this.touchConversation(b.conversation_id);
+    this.persist(); return id;
+  }
+
+  /* ---------------- messages ---------------- */
+  addMessage({ branchId, sender, content }) {
+    const b = this.one('SELECT * FROM branches WHERE id=?', [branchId]);
+    if (!b) throw new Error('الفرع غير موجود');
+    if (!content || !content.trim()) throw new Error('الرسالة فارغة');
+    const max = this.one('SELECT COALESCE(MAX(position),0) AS m FROM messages WHERE branch_id=?', [branchId]).m;
+    const id = uid(), t = now();
+    this.run('INSERT INTO messages(id,branch_id,sender,content,position,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+      [id, branchId, sender === 'myself' ? 'myself' : 'me', content.trim(), max + 1, t, t]);
+    this.touchConversation(b.conversation_id);
+    this.persist(); return id;
+  }
+
+  updateMessage({ id, content, sender }) {
+    const m = this.one('SELECT * FROM messages WHERE id=?', [id]);
+    if (!m) throw new Error('الرسالة غير موجودة');
+    this.run('UPDATE messages SET content=?, sender=?, updated_at=? WHERE id=?',
+      [content ?? m.content, sender ?? m.sender, now(), id]);
+    this.persist(); return id;
+  }
+
+  deleteMessage({ id }) {
+    this.run('DELETE FROM messages WHERE id=?', [id]);
+    this.persist(); return id;
+  }
+
+  moveMessage({ id, direction }) {
+    const m = this.one('SELECT * FROM messages WHERE id=?', [id]);
+    if (!m) return id;
+    const rows = this.q('SELECT id,position FROM messages WHERE branch_id=? ORDER BY position, created_at', [m.branch_id]);
+    const i = rows.findIndex(r => r.id === id);
+    const j = direction === 'up' ? i - 1 : i + 1;
+    if (i < 0 || j < 0 || j >= rows.length) return id;
+    this.run('UPDATE messages SET position=? WHERE id=?', [rows[j].position, id]);
+    this.run('UPDATE messages SET position=? WHERE id=?', [rows[i].position, rows[j].id]);
+    this.persist(); return id;
+  }
+
+  /* ---------------- annotations ---------------- */
+  createAnnotation({ name, color = '#6b7250', icon = null }) {
+    const id = uid();
+    this.run('INSERT INTO annotations(id,name,name_ar,color,icon,is_default,created_at) VALUES(?,?,?,?,?,0,?)',
+      [id, name.trim(), null, color, icon, now()]);
+    this.persist(); return id;
+  }
+  updateAnnotation({ id, name, color, nameAr }) {
+    const a = this.one('SELECT * FROM annotations WHERE id=?', [id]);
+    if (!a) throw new Error('التصنيف غير موجود');
+    this.run('UPDATE annotations SET name=?, color=?, name_ar=? WHERE id=?',
+      [name ?? a.name, color ?? a.color, nameAr !== undefined ? nameAr : a.name_ar, id]);
+    this.persist(); return id;
+  }
+  deleteAnnotation({ id }) { this.run('DELETE FROM annotations WHERE id=?', [id]); this.persist(); return id; }
+
+  toggleMessageAnnotation({ messageId, annotationId }) {
+    const ex = this.one('SELECT 1 AS x FROM message_annotations WHERE message_id=? AND annotation_id=?', [messageId, annotationId]);
+    if (ex) this.run('DELETE FROM message_annotations WHERE message_id=? AND annotation_id=?', [messageId, annotationId]);
+    else this.run('INSERT INTO message_annotations(message_id,annotation_id) VALUES(?,?)', [messageId, annotationId]);
+    this.persist(); return !ex;
+  }
+
+  /* ---------------- analysis ---------------- */
+  createAnalysis({ scopeType, scopeId, content, provider = 'manual' }) {
+    const id = uid();
+    this.run('INSERT INTO analysis_results(id,scope_type,scope_id,provider,content,created_at) VALUES(?,?,?,?,?,?)',
+      [id, scopeType, scopeId, provider, content, now()]);
+    this.persist(); return id;
+  }
+  deleteAnalysis({ id }) { this.run('DELETE FROM analysis_results WHERE id=?', [id]); this.persist(); return id; }
+
+  /* ---------------- settings ---------------- */
+  setSetting({ key, value }) {
+    this.run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [key, String(value)]);
+    this.persist(); return key;
+  }
+
+  /* ---------------- search ---------------- */
+  search({ q = '', topicId = null, annotationId = null, from = null, to = null }) {
+    const like = `%${q}%`;
+    const results = [];
+    const convs = this.q('SELECT * FROM conversations WHERE title LIKE ?', [like]);
+    for (const c of convs) results.push({ type: 'conversation', id: c.id, title: c.title, conversationId: c.id });
+
+    let msgSql = `SELECT m.*, c.id AS conversation_id, c.title AS conversation_title, b.title AS branch_title, b.id AS branch_id
+      FROM messages m JOIN branches b ON b.id=m.branch_id JOIN conversations c ON c.id=b.conversation_id WHERE m.content LIKE ?`;
+    const params = [like];
+    if (topicId) { msgSql += ' AND c.topic_id=?'; params.push(topicId); }
+    if (from) { msgSql += ' AND date(m.created_at)>=date(?)'; params.push(from); }
+    if (to) { msgSql += ' AND date(m.created_at)<=date(?)'; params.push(to); }
+    if (annotationId) {
+      msgSql += ' AND EXISTS (SELECT 1 FROM message_annotations ma WHERE ma.message_id=m.id AND ma.annotation_id=?)';
+      params.push(annotationId);
+    }
+    msgSql += ' ORDER BY m.created_at DESC LIMIT 200';
+    for (const m of this.q(msgSql, params)) {
+      results.push({ type: 'message', id: m.id, content: m.content, conversationId: m.conversation_id, conversationTitle: m.conversation_title, branchId: m.branch_id, branchTitle: m.branch_title, createdAt: m.created_at });
+    }
+    const branches = this.q('SELECT b.*, c.title AS conversation_title FROM branches b JOIN conversations c ON c.id=b.conversation_id WHERE b.title LIKE ?', [like]);
+    for (const b of branches) results.push({ type: 'branch', id: b.id, title: b.title, conversationId: b.conversation_id, conversationTitle: b.conversation_title });
+    const journals = this.q("SELECT * FROM conversations WHERE is_journal=1 AND (journal_date LIKE ? OR title LIKE ?)", [like, like]);
+    for (const j of journals) results.push({ type: 'journal', id: j.id, title: j.title, date: j.journal_date, conversationId: j.id });
+    const analyses = this.q('SELECT * FROM analysis_results WHERE content LIKE ? ORDER BY created_at DESC LIMIT 50', [like]);
+    for (const a of analyses) results.push({ type: 'analysis', id: a.id, content: a.content.slice(0, 300), scopeType: a.scope_type, scopeId: a.scope_id, createdAt: a.created_at });
+    return results;
+  }
+
+  /* ---------------- export / import / clear ---------------- */
+  exportAll() {
+    return {
+      app: 'InnerTalk', version: 1, exportedAt: now(),
+      settings: Object.fromEntries(this.q('SELECT * FROM settings').map(s => [s.key, s.value])),
+      topics: this.q('SELECT * FROM topics'),
+      conversations: this.q('SELECT * FROM conversations'),
+      branches: this.q('SELECT * FROM branches'),
+      messages: this.q('SELECT * FROM messages ORDER BY branch_id, position'),
+      annotations: this.q('SELECT * FROM annotations'),
+      messageAnnotations: this.q('SELECT * FROM message_annotations'),
+      analysisResults: this.q('SELECT * FROM analysis_results'),
+      journalEntries: this.q('SELECT * FROM journal_entries'),
+    };
+  }
+
+  importAll(data) {
+    if (!data || data.app !== 'InnerTalk') throw new Error('ملف نسخة احتياطية غير صالح');
+    this.db.exec('PRAGMA foreign_keys=OFF;');
+    for (const t of ['message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
+      this.run(`DELETE FROM ${t}`);
+    }
+    const ins = (table, cols, rows) => {
+      for (const r of rows || []) {
+        const vals = cols.map(c => (r[c] === undefined ? null : r[c]));
+        this.run(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`, vals);
+      }
+    };
+    ins('topics', ['id','name','color','created_at'], data.topics);
+    ins('annotations', ['id','name','name_ar','color','icon','is_default','created_at'], data.annotations);
+    ins('conversations', ['id','title','topic_id','is_journal','journal_date','created_at','updated_at'], data.conversations);
+    ins('branches', ['id','conversation_id','parent_branch_id','origin_message_id','title','kind','preset','created_at'], data.branches);
+    ins('messages', ['id','branch_id','sender','content','position','created_at','updated_at'], data.messages);
+    ins('message_annotations', ['message_id','annotation_id'], data.messageAnnotations);
+    ins('analysis_results', ['id','scope_type','scope_id','provider','content','created_at'], data.analysisResults);
+    ins('journal_entries', ['date','conversation_id'], data.journalEntries);
+    for (const [k, v] of Object.entries(data.settings || {})) {
+      this.run('INSERT INTO settings(key,value) VALUES(?,?)', [k, String(v)]);
+    }
+    this.db.exec('PRAGMA foreign_keys=ON; PRAGMA foreign_key_check;');
+    this.seedDefaults();
+    this.persist();
+    return true;
+  }
+
+  clearAll() {
+    this.db.exec('PRAGMA foreign_keys=OFF;');
+    for (const t of ['message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
+      this.run(`DELETE FROM ${t}`);
+    }
+    this.db.exec('PRAGMA foreign_keys=ON;');
+    this.seedDefaults();
+    this.persist();
+    return true;
+  }
+
+  backupBytes() { return this.db ? Buffer.from(this.db.export()) : null; }
+}
+
+const METHODS = [
+  'getBootstrap','createConversation','updateConversation','deleteConversation','getOrCreateJournal',
+  'createTopic','updateTopic','deleteTopic','createBranch','renameBranch','deleteBranch',
+  'addMessage','updateMessage','deleteMessage','moveMessage','createAnnotation','updateAnnotation',
+  'deleteAnnotation','toggleMessageAnnotation','createAnalysis','deleteAnalysis','setSetting',
+  'search','exportAll','importAll','clearAll',
+];
+
+module.exports = { InnerTalkDB, METHODS, DEFAULT_ANNOTATIONS, SCHEMA };

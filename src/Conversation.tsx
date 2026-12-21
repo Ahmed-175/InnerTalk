@@ -1,0 +1,420 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { api, excerpt, fmtDate, type Bootstrap, type Branch, type Conversation as Conv, type Message } from './api';
+
+const PRESETS = [
+  { key: 'why-right', label: 'لماذا قد تكون هذه الفكرة صحيحة؟' },
+  { key: 'challenge', label: 'تحدّي هذه الفكرة' },
+  { key: 'why-wrong', label: 'لماذا قد تكون خاطئة؟' },
+  { key: 'perspective', label: 'منظور بديل' },
+  { key: 'investigate', label: 'تحقيق في سؤال' },
+  { key: 'custom', label: 'نقاش مخصص…' },
+];
+
+interface Props {
+  conv: Conv;
+  data: Bootstrap;
+  lang: string;
+  refresh: () => Promise<void>;
+  toast: (msg: string) => void;
+  openConversation: (id: string, branchId?: string) => void;
+  initialBranchId?: string;
+}
+
+export default function ConversationWorkspace({ conv, data, lang, refresh, toast, initialBranchId }: Props) {
+  const en = lang === 'en';
+  const [branchId, setBranchId] = useState<string>(() => initialBranchId || conv.branches.find(b => b.kind === 'main')?.id || '');
+  const [title, setTitle] = useState(conv.title);
+  const [draft, setDraft] = useState('');
+  const [sender, setSender] = useState<'me' | 'myself'>('me');
+  const [branchFrom, setBranchFrom] = useState<Message | null>(null);
+  const [preset, setPreset] = useState(PRESETS[0].key);
+  const [customTitle, setCustomTitle] = useState('');
+  const [showTree, setShowTree] = useState(true);
+  const [annFor, setAnnFor] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+  const [showAnalysisForm, setShowAnalysisForm] = useState(false);
+  const [analysisText, setAnalysisText] = useState('');
+  const [aiBusy, setAiBusy] = useState('');
+  const [aiNotice, setAiNotice] = useState('');
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => { setTitle(conv.title); }, [conv.id, conv.title]);
+  useEffect(() => {
+    if (!conv.branches.some(b => b.id === branchId)) {
+      setBranchId(conv.branches.find(b => b.kind === 'main')?.id || conv.branches[0]?.id || '');
+    }
+  }, [conv, branchId]);
+
+  const branch: Branch | undefined = conv.branches.find(b => b.id === branchId) || conv.branches[0];
+  const allMessages = useMemo(
+    () => new Map(conv.branches.flatMap(b => b.messages.map(m => [m.id, m] as const))),
+    [conv],
+  );
+  const childrenByParent = useMemo(() => {
+    const m = new Map<string, Branch[]>();
+    for (const b of conv.branches) {
+      const k = b.parent_branch_id || '__root__';
+      if (!m.has(k)) m.set(k, []);
+      m.get(k)!.push(b);
+    }
+    return m;
+  }, [conv]);
+
+  const path: Branch[] = [];
+  if (branch) {
+    let cur: Branch | undefined = branch;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      path.unshift(cur);
+      cur = cur.parent_branch_id ? conv.branches.find(b => b.id === cur!.parent_branch_id) : undefined;
+    }
+  }
+  const originMsg = branch?.origin_message_id ? allMessages.get(branch.origin_message_id) : undefined;
+  const siblingBranches = branch ? (childrenByParent.get(branch.parent_branch_id || '__root__') || []) : [];
+  const childBranches = branch ? (childrenByParent.get(branch.id) || []) : [];
+
+  const branchAnalysis = data.analysis.filter(a => a.scope_type === 'branch' && a.scope_id === branch?.id);
+  const convAnalysis = data.analysis.filter(a => a.scope_type === 'conversation' && a.scope_id === conv.id);
+  const msgAnalysisFor = (mid: string) => data.analysis.filter(a => a.scope_type === 'message' && a.scope_id === mid);
+
+  const saveTitle = async () => {
+    if (title.trim() && title !== conv.title) {
+      await api.updateConversation({ id: conv.id, title: title.trim() });
+      await refresh();
+    }
+  };
+
+  const send = async () => {
+    if (!draft.trim() || !branch) return;
+    await api.addMessage({ branchId: branch.id, sender, content: draft });
+    setDraft('');
+    await refresh();
+    requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }));
+  };
+
+  const createBranch = async () => {
+    if (!branchFrom || !branch) return;
+    const t = preset === 'custom' ? customTitle.trim() : PRESETS.find(p => p.key === preset)!.label;
+    if (!t) { toast(en ? 'Give the branch a title first.' : 'أعطِ الفرع عنوانًا أولًا.'); return; }
+    const id = await api.createBranch({
+      conversationId: conv.id, parentBranchId: branch.id, originMessageId: branchFrom.id, title: t, preset,
+    });
+    setBranchFrom(null); setCustomTitle('');
+    await refresh();
+    setBranchId(id);
+    toast(en ? 'Branch created — the main line is untouched.' : 'أُنشئ الفرع — الخط الرئيسي لم يتغيّر.');
+  };
+
+  const requestAi = async (scopeType: 'message' | 'branch' | 'conversation', scopeId: string) => {
+    setAiBusy(`${scopeType}:${scopeId}`); setAiNotice('');
+    try {
+      const r = await api.requestAnalysis({ scopeType, scopeId });
+      if (!r.available) setAiNotice(r.reason || (en ? 'No AI provider configured.' : 'لا يوجد مزوّد ذكاء اصطناعي مُعدّ.'));
+      else toast(en ? 'Analysis saved.' : 'حُفظ التحليل.');
+      await refresh();
+    } catch (e) {
+      setAiNotice(String(e));
+    } finally { setAiBusy(''); }
+  };
+
+  const branchCountFor = (m: Message) => conv.branches.filter(b => b.origin_message_id === m.id).length;
+
+  const renderTree = (parentId: string | null, depth: number): ReactNode => (
+    <>
+      {(childrenByParent.get(parentId || '__root__') || []).map(b => {
+        const origin = b.origin_message_id ? allMessages.get(b.origin_message_id) : undefined;
+        return (
+          <div key={b.id} className="tree-node">
+            <button className={`tree-item ${b.id === branch?.id ? 'active' : ''}`} onClick={() => setBranchId(b.id)}>
+              <span className="tt">
+                {b.kind === 'main' ? '◆' : '↳'} {b.title}
+                {b.kind === 'main' && <span className="chip" style={{ fontSize: 11 }}>{en ? 'Main line' : 'الخط الرئيسي'}</span>}
+              </span>
+              <span className="tm">{b.messages.length} {en ? 'messages' : 'رسالة'} · {fmtDate(b.created_at)}</span>
+              {origin && <div className="origin">من: «{excerpt(origin.content, 60)}»</div>}
+            </button>
+            <div className="tree-line">{renderTree(b.id, depth + 1)}</div>
+          </div>
+        );
+      })}
+    </>
+  );
+
+  const annName = (id: string) => {
+    const a = data.annotations.find(x => x.id === id);
+    return a ? (en ? a.name : a.name_ar || a.name) : '';
+  };
+
+  if (!branch) return <div className="empty"><div className="big">{en ? 'No branches yet.' : 'لا توجد فروع بعد.'}</div></div>;
+
+  return (
+    <div className="workspace">
+      <div className="ws-main">
+        <div className="ws-scroll">
+          <div className="ws-inner">
+            <div className="ws-head">
+              <div className="eyebrow">{conv.is_journal || conv.isJournal ? (en ? 'JOURNAL · اليوميات' : 'اليوميات') : en ? 'CONVERSATION' : 'محادثة'}</div>
+              <textarea
+                className="ws-title" dir="auto" rows={1} value={title}
+                ref={el => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } }}
+                onChange={e => { setTitle(e.target.value); e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`; }} onBlur={saveTitle}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); } }}
+              />
+              <div className="ws-meta">
+                <span>{fmtDate(conv.created_at)}</span>
+                <span>·</span>
+                <select
+                  value={conv.topic_id || ''} aria-label={en ? 'Topic' : 'الموضوع'}
+                  onChange={async e => { await api.updateConversation({ id: conv.id, topicId: e.target.value || null }); await refresh(); }}
+                  style={{ background: 'var(--surface)', border: '1px solid var(--line-strong)', borderRadius: 8, padding: '4px 8px', fontSize: 13.5 }}
+                >
+                  <option value="">{en ? 'No topic' : 'بدون موضوع'}</option>
+                  {data.topics.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+                <span>·</span>
+                <span>{conv.branches.length} {en ? 'branches' : 'فرعًا'} · {conv.branches.reduce((n, b) => n + b.messages.length, 0)} {en ? 'messages' : 'رسالة'}</span>
+              </div>
+
+              <nav className="crumbs" aria-label="breadcrumb">
+                {path.map((b, i) => (
+                  <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    {i > 0 && <span className="sep">‹</span>}
+                    <button className={b.id === branch.id ? 'current' : ''} onClick={() => setBranchId(b.id)}>{b.title}</button>
+                  </span>
+                ))}
+              </nav>
+
+              {branch.kind !== 'main' && originMsg && (
+                <div className="branch-origin">
+                  <b>{en ? 'Branched from:' : 'تفرّع من رسالة:'}</b> «{excerpt(originMsg.content, 160)}» —{' '}
+                  {en ? 'exploring here never changes the original line.' : 'الاستكشاف هنا لا يغيّر الخط الأصلي أبدًا.'}
+                </div>
+              )}
+
+              {(siblingBranches.length > 1 || childBranches.length > 0) && (
+                <div className="branch-tabs">
+                  {siblingBranches.map(b => (
+                    <button key={b.id} className={`branch-tab ${b.id === branch.id ? 'active' : ''}`} onClick={() => setBranchId(b.id)}>
+                      {b.kind === 'main' ? '◆' : '↳'} {b.title}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="thread-head">
+              <h2>{branch.title}</h2>
+              <span className="kind">
+                {branch.kind === 'main' ? (en ? 'MAIN LINE' : 'الخط الرئيسي') : (en ? 'BRANCH' : 'فرع')}
+                {childBranches.length > 0 && <> · {childBranches.length} ↳</>}
+              </span>
+            </div>
+
+            {branch.messages.length === 0 && (
+              <div className="empty">
+                <div className="big">{en ? 'This line is empty.' : 'هذا الخط فارغ.'}</div>
+                {en ? 'Write the first thought below.' : 'اكتب أول فكرة في الأسفل.'}
+              </div>
+            )}
+
+            {branch.messages.map(m => (
+              <article key={m.id} className={`message ${m.sender}`}>
+                <div className="msg-head">
+                  <span className={`sender ${m.sender}`}>{m.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'نفسي'}</span>
+                  <span className="msg-time">{new Date(m.created_at).toLocaleString(en ? 'en-US' : 'ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                  <span className="msg-anns">
+                    {m.annotationIds.map(aid => {
+                      const a = data.annotations.find(x => x.id === aid);
+                      if (!a) return null;
+                      return (
+                        <span key={aid} className="ann-chip" style={{ borderColor: a.color, color: a.color }}>
+                          {a.icon && <img src={`./${a.icon}`} alt="" />}
+                          {!a.icon && <span className="dot" style={{ width: 7, height: 7, borderRadius: '50%', background: a.color, display: 'inline-block' }} />}
+                          {en ? a.name : a.name_ar || a.name}
+                        </span>
+                      );
+                    })}
+                  </span>
+                  {branchCountFor(m) > 0 && (
+                    <button className="branch-count" onClick={() => {
+                      const kids = conv.branches.filter(b => b.origin_message_id === m.id);
+                      if (kids[0]) setBranchId(kids[0].id);
+                    }}>↳ {branchCountFor(m)} {en ? 'branch(es)' : 'فرع'}</button>
+                  )}
+                </div>
+
+                {editing === m.id ? (
+                  <div className="msg-edit">
+                    <textarea className="textarea" dir="auto" value={editText} onChange={e => setEditText(e.target.value)} autoFocus />
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                      <button className="btn small primary" onClick={async () => { await api.updateMessage({ id: m.id, content: editText }); setEditing(null); await refresh(); }}>
+                        {en ? 'Save' : 'حفظ'}
+                      </button>
+                      <button className="btn small" onClick={() => setEditing(null)}>{en ? 'Cancel' : 'إلغاء'}</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="msg-body" dir="auto">{m.content}</div>
+                )}
+
+                <div className="msg-actions">
+                  <button onClick={() => setAnnFor(annFor === m.id ? null : m.id)}>{en ? 'Label' : 'تصنيف'}</button>
+                  <button onClick={() => { setBranchFrom(m); setPreset('why-right'); }}>{en ? 'Branch ↳' : 'فرع ↳'}</button>
+                  <button onClick={async () => { await requestAi('message', m.id); }}>{en ? 'Analyze' : 'تحليل'}</button>
+                  <button onClick={() => { setEditing(m.id); setEditText(m.content); }}>{en ? 'Edit' : 'تعديل'}</button>
+                  <button onClick={async () => { await api.moveMessage(m.id, 'up'); await refresh(); }} title={en ? 'Move up' : 'نقل لأعلى'}>↑</button>
+                  <button onClick={async () => { await api.moveMessage(m.id, 'down'); await refresh(); }} title={en ? 'Move down' : 'نقل لأسفل'}>↓</button>
+                  <button className="danger" onClick={async () => {
+                    if (window.confirm(en ? 'Delete this message? Branches from it will keep their content.' : 'حذف هذه الرسالة؟ ستبقى الفروع المنبثقة منها كما هي.')) {
+                      await api.deleteMessage(m.id); await refresh();
+                    }
+                  }}>{en ? 'Delete' : 'حذف'}</button>
+                </div>
+
+                {annFor === m.id && (
+                  <div className="ann-pop">
+                    <h4>{en ? 'Labels — several allowed' : 'التصنيفات — يمكن اختيار أكثر من واحد'}</h4>
+                    {data.annotations.map(a => {
+                      const on = m.annotationIds.includes(a.id);
+                      return (
+                        <button key={a.id} className={`ann-opt ${on ? 'on' : ''}`}
+                          onClick={async () => { await api.toggleAnnotation(m.id, a.id); await refresh(); }}>
+                          {a.icon ? <img src={`./${a.icon}`} alt="" /> : <span className="swatch" style={{ background: a.color }} />}
+                          {en ? a.name : a.name_ar || a.name}
+                          {on && <span className="check">✓</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {msgAnalysisFor(m.id).map(a => (
+                  <div key={a.id} className="analysis-box" style={{ marginTop: 12 }}>
+                    <h4>{en ? 'Message analysis' : 'تحليل الرسالة'}</h4>
+                    <div className="meta">{a.provider} · {fmtDate(a.created_at)}</div>
+                    <div className="body" dir="auto">{a.content}</div>
+                  </div>
+                ))}
+              </article>
+            ))}
+
+            <div ref={endRef} />
+
+            {/* branch + conversation analysis */}
+            <div style={{ marginTop: 40 }}>
+              <div className="thread-head" style={{ borderBottomWidth: 1 }}>
+                <h2 style={{ fontSize: 20 }}>{en ? 'Analysis' : 'التحليل'}</h2>
+                <span style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn small" disabled={aiBusy !== ''} onClick={() => requestAi('branch', branch.id)}>
+                    {aiBusy === `branch:${branch.id}` ? (en ? 'Analyzing…' : 'جارٍ التحليل…') : (en ? 'Analyze branch with AI' : 'تحليل الفرع بالذكاء الاصطناعي')}
+                  </button>
+                  <button className="btn small" disabled={aiBusy !== ''} onClick={() => requestAi('conversation', conv.id)}>
+                    {aiBusy === `conversation:${conv.id}` ? (en ? 'Analyzing…' : 'جارٍ التحليل…') : (en ? 'Analyze conversation' : 'تحليل المحادثة')}
+                  </button>
+                  <button className="btn small" onClick={() => setShowAnalysisForm(s => !s)}>
+                    {en ? 'Add written analysis' : 'إضافة تحليل مكتوب'}
+                  </button>
+                </span>
+              </div>
+
+              {aiNotice && <div className="notice warn" role="status">{aiNotice}</div>}
+
+              {showAnalysisForm && (
+                <div style={{ marginTop: 16 }}>
+                  <textarea className="textarea" dir="auto" rows={6} value={analysisText}
+                    onChange={e => setAnalysisText(e.target.value)}
+                    placeholder={en ? 'Write your own analysis of this branch… (saved separately, never changes messages)' : 'اكتب تحليلك الخاص لهذا الفرع… (يُحفظ مستقلًا ولا يغيّر الرسائل أبدًا)'} />
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                    <button className="btn small primary" onClick={async () => {
+                      if (!analysisText.trim()) return;
+                      await api.createAnalysis({ scopeType: 'branch', scopeId: branch.id, content: analysisText.trim(), provider: en ? 'written by me' : 'كتبه المستخدم' });
+                      setAnalysisText(''); setShowAnalysisForm(false); await refresh();
+                    }}>{en ? 'Save analysis' : 'حفظ التحليل'}</button>
+                  </div>
+                </div>
+              )}
+
+              {[...branchAnalysis, ...convAnalysis].map(a => (
+                <div key={a.id} className="analysis-box">
+                  <h4>{a.scope_type === 'branch' ? (en ? 'Branch analysis' : 'تحليل الفرع') : (en ? 'Conversation analysis' : 'تحليل المحادثة')}</h4>
+                  <div className="meta">{a.provider} · {fmtDate(a.created_at)} · {en ? 'saved independently — messages untouched' : 'محفوظ مستقلًا — الرسائل لم تتغيّر'}</div>
+                  <div className="body" dir="auto">{a.content}</div>
+                  <button className="btn small ghost" style={{ marginTop: 10 }} onClick={async () => { await api.deleteAnalysis(a.id); await refresh(); }}>
+                    {en ? 'Delete analysis' : 'حذف التحليل'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="composer">
+          <div className="composer-inner">
+            <div className="sender-toggle" role="tablist">
+              <button className={sender === 'me' ? 'on-me' : ''} onClick={() => setSender('me')}>{en ? 'Me — I write' : 'أنا — أكتب'}</button>
+              <button className={sender === 'myself' ? 'on-myself' : ''} onClick={() => setSender('myself')}>{en ? 'Myself — I respond' : 'نفسي — أردّ'}</button>
+            </div>
+            <textarea
+              dir="auto" value={draft} onChange={e => setDraft(e.target.value)}
+              onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void send(); } }}
+              placeholder={sender === 'me'
+                ? (en ? 'Write a thought…' : 'اكتب فكرة…')
+                : (en ? 'Respond to yourself from another perspective…' : 'ردّ على نفسك من منظور آخر…')}
+            />
+            <div className="composer-row">
+              <span className="hint"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {en ? 'to save · saved automatically' : 'للحفظ · يُحفظ تلقائيًا'}</span>
+              <button className="btn primary" onClick={() => void send()} disabled={!draft.trim()}>
+                {en ? 'Add message' : 'إضافة الرسالة'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {showTree && (
+        <aside className="tree-panel">
+          <h3>{en ? 'Branch tree' : 'شجرة الفروع'}</h3>
+          <p className="hint">{en ? 'Every branch is independent. Nothing written in a branch ever appears in the main line.' : 'كل فرع مستقل. لا يظهر شيء يُكتب في فرع داخل الخط الرئيسي أبدًا.'}</p>
+          {renderTree(null, 0)}
+          <button className="btn small" style={{ marginTop: 16 }} onClick={() => setShowTree(false)}>{en ? 'Hide tree' : 'إخفاء الشجرة'}</button>
+        </aside>
+      )}
+      {!showTree && (
+        <button className="btn small" style={{ position: 'absolute', top: 16, insetInlineEnd: 16, zIndex: 5 }} onClick={() => setShowTree(true)}>
+          {en ? 'Branch tree' : 'شجرة الفروع'}
+        </button>
+      )}
+
+      {branchFrom && (
+        <div className="modal-back" onClick={() => setBranchFrom(null)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <h3>{en ? 'Create a branch from this message' : 'إنشاء فرع من هذه الرسالة'}</h3>
+            <p className="sub">«{excerpt(branchFrom.content, 140)}»<br />{en ? 'The branch is fully independent — exploring it will not change the main line.' : 'الفرع مستقل تمامًا — استكشافه لن يغيّر الخط الرئيسي.'}</p>
+            <div className="preset-grid">
+              {PRESETS.map(p => (
+                <button key={p.key} className={preset === p.key ? 'sel' : ''} onClick={() => setPreset(p.key)}>{p.label}</button>
+              ))}
+            </div>
+            {preset === 'custom' && (
+              <div className="field">
+                <label>{en ? 'Branch title' : 'عنوان الفرع'}</label>
+                <input className="input" dir="auto" value={customTitle} onChange={e => setCustomTitle(e.target.value)}
+                  placeholder={en ? 'e.g. What if I am afraid of the answer?' : 'مثال: ماذا لو كنت أخاف من الإجابة؟'} autoFocus />
+              </div>
+            )}
+            <div className="modal-actions">
+              <button className="btn" onClick={() => setBranchFrom(null)}>{en ? 'Cancel' : 'إلغاء'}</button>
+              <button className="btn primary" onClick={() => void createBranch()}>{en ? 'Create branch ↳' : 'إنشاء الفرع ↳'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// re-export for tree users in App
+export { fmtDate };
+export type { Message };
