@@ -79,6 +79,16 @@ export default function App() {
     }
   }, [data, openConversation]);
 
+  const quickCreate = async () => {
+    const id = await api.createConversation({ title: en ? 'New conversation' : 'محادثة جديدة', topicId: null });
+    const boot = await refresh();
+    if (!boot.conversations.some(c => c.id === id)) {
+      toast(en ? 'The conversation could not be created. Please try again.' : 'تعذّر إنشاء المحادثة. حاول مرة أخرى.');
+      return;
+    }
+    openConversation(id);
+  };
+
   const openTodayJournal = async () => {
     const id = await api.getOrCreateJournal(todayLocal());
     await refresh();
@@ -148,6 +158,9 @@ export default function App() {
         <button className="today-btn-side" onClick={() => void openTodayJournal()}>
           {todayId ? (en ? 'Open today’s journal' : 'افتح يوميات اليوم') : (en ? 'Start a new day' : 'ابدأ يومًا جديدًا')}
         </button>
+        <button className="new-conv-side" onClick={() => void quickCreate()}>
+          + {en ? 'New conversation' : 'محادثة جديدة'}
+        </button>
 
         <div className="foot">
           {en ? 'Everything stays on this device. No account, no cloud.' : 'كل شيء يبقى على هذا الجهاز. لا حسابات، لا سحابة.'}
@@ -164,11 +177,12 @@ export default function App() {
         ) : view === 'library' ? (
           <LibraryView
             en={en} regular={regular} journals={journals} topics={data.topics} todayId={todayId}
+            quickCreate={quickCreate}
             openConversation={openConversation} openTodayJournal={openTodayJournal}
             msgCount={msgCount} lastPreview={lastPreview} goJournal={() => setView('journal')}
           />
         ) : view === 'conversations' ? (
-          <ConversationsView en={en} list={regular} refresh={refreshVoid} toast={toast} openConversation={openConversation}
+          <ConversationsView en={en} list={regular} refresh={refreshVoid} toast={toast} quickCreate={quickCreate} openConversation={openConversation}
             msgCount={msgCount} lastPreview={lastPreview} topics={data.topics} />
         ) : view === 'topics' ? (
           <TopicsView en={en} data={data} refresh={refreshVoid} toast={toast} openConversation={openConversation} />
@@ -195,7 +209,7 @@ export default function App() {
 /* ================= Library ================= */
 function LibraryView(p: {
   en: boolean; regular: Bootstrap['conversations']; journals: Bootstrap['conversations']; topics: Bootstrap['topics'];
-  todayId?: string; openConversation: (id: string) => void; openTodayJournal: () => void; goJournal: () => void;
+  todayId?: string; quickCreate: () => Promise<void>; openConversation: (id: string) => void; openTodayJournal: () => void; goJournal: () => void;
   msgCount: (c: Bootstrap['conversations'][number]) => number;
   lastPreview: (c: Bootstrap['conversations'][number]) => string;
 }) {
@@ -221,7 +235,10 @@ function LibraryView(p: {
 
       <div className="section-head">
         <h2>{en ? 'Recent conversations' : 'أحدث المحادثات'}</h2>
-        <span className="hint">{en ? 'In the main line, untouched by branches' : 'في الخط الرئيسي، بعيدًا عن الفروع'}</span>
+        <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          <span className="hint">{en ? 'In the main line, untouched by branches' : 'في الخط الرئيسي، بعيدًا عن الفروع'}</span>
+          <button className="btn small primary" onClick={() => void p.quickCreate()}>+ {en ? 'New conversation' : 'محادثة جديدة'}</button>
+        </span>
       </div>
       {p.regular.length === 0 ? (
         <div className="empty"><div className="big">{en ? 'Nothing here yet.' : 'لا شيء هنا بعد.'}</div>{en ? 'Create your first conversation from the Conversations tab.' : 'أنشئ أول محادثة من تبويب «محادثاتي».'}</div>
@@ -268,7 +285,7 @@ function LibraryView(p: {
 /* ================= Conversations ================= */
 function ConversationsView(p: {
   en: boolean; list: Bootstrap['conversations']; topics: Bootstrap['topics'];
-  refresh: () => Promise<void>; toast: (m: string) => void; openConversation: (id: string) => void;
+  refresh: () => Promise<void>; toast: (m: string) => void; quickCreate: () => Promise<void>; openConversation: (id: string) => void;
   msgCount: (c: Bootstrap['conversations'][number]) => number;
   lastPreview: (c: Bootstrap['conversations'][number]) => string;
 }) {
@@ -276,8 +293,8 @@ function ConversationsView(p: {
   const [topicId, setTopicId] = useState('');
   const { en } = p;
   const create = async () => {
-    if (!title.trim()) return;
-    const id = await api.createConversation({ title: title.trim(), topicId: topicId || null });
+    const finalTitle = title.trim() || (en ? 'New conversation' : 'محادثة جديدة');
+    const id = await api.createConversation({ title: finalTitle, topicId: topicId || null });
     setTitle(''); setTopicId('');
     await p.refresh();
     p.openConversation(id);
@@ -296,7 +313,8 @@ function ConversationsView(p: {
           <option value="">{en ? 'No topic' : 'بدون موضوع'}</option>
           {p.topics.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
-        <button className="btn primary" onClick={() => void create()} disabled={!title.trim()}>{en ? 'New conversation' : 'محادثة جديدة'}</button>
+        <button className="btn primary" onClick={() => void create()}>{en ? 'New conversation' : 'محادثة جديدة'}</button>
+        <button className="btn" onClick={() => void p.quickCreate()}>+ {en ? 'Untitled, right away' : 'بدون عنوان، فورًا'}</button>
       </div>
 
       <div style={{ marginTop: 30 }}>

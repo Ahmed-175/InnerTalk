@@ -1,6 +1,6 @@
 # InnerTalk — Project Context
 
-_Last updated: Task 1 complete (AI removed). Update after every task._
+_Last updated: Task 2 complete (conversation creation fixed). Update after every task._
 
 ## Product
 
@@ -52,7 +52,7 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 ## Maintenance log
 
 - **Task 1 — Remove AI completely:** ✅ Done. Removed `requestAnalysis` (main + prompts + fetch), AI buttons in workspace, AI settings UI; `getAnalysisContext` deleted; legacy `ai_endpoint/ai_model/ai_api_key` settings purged in `seedDefaults()`; manual written analysis unchanged. Tests: source-scan test forbids AI identifiers/network endpoints; purge test; 14/14 pass; production build + settings screenshot verified.
-- **Task 2 — Fix new conversation creation:** _pending_
+- **Task 2 — Fix new conversation creation:** ✅ Done. Root cause: creation only existed as a titled form whose button stayed disabled until text was typed, and there was no create entry point in Library/sidebar. Added instant-create (`quickCreate` in `App.tsx`, verifies the new conversation exists in refreshed bootstrap before opening) in sidebar, Library and Conversations view; titled form button always enabled (empty title → default). Journal remains fully separate. Tests: create-without-topic and create-with-topic persist across DB reopen, `is_journal=0`; 16/16 pass; screenshots verified.
 - **Task 3 — Annotation dropdown behavior:** _pending_
 - **Task 4 — Collapsible sidebar:** _pending_
 - **Task 5 — Message presentation redesign:** _pending_
