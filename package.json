@@ -1,7 +1,7 @@
 {
   "name": "innertalk",
   "productName": "InnerTalk",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "InnerTalk — a private, offline-first notebook for conversations with yourself.",
   "main": "electron/main.cjs",
   "license": "ISC",

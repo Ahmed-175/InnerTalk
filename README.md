@@ -4,6 +4,8 @@
 
 # InnerTalk
 
+**Version 1.0.0** · [Release notes](CHANGELOG.md)
+
 **A private, offline-first notebook for conversations with yourself.**
 
 *Write both sides of the conversation — **Me (أنا)** and **Myself (ذاتي)** — explore any
@@ -291,7 +293,7 @@ npm start
 # Run the test suite (36 tests)
 npm test
 
-# Build the Windows installer (release/InnerTalk Setup *.exe)
+# Build the Windows installer (release/InnerTalk Setup 1.0.0.exe)
 npm run dist
 ```
 
@@ -353,11 +355,14 @@ InnerTalk/
 
 ## Development
 
-Work happens one focused task at a time, each on its own branch with a dedicated
-pull request, merged only after tests pass:
+`main` is the frozen stable **v1.0.0** baseline; Version 2 development happens on
+`v2-dev`. For each V2 task, branch from `v2-dev`, implement and test the change,
+update `PROJECT_CONTEXT.md`, push the branch, and open a pull request targeting
+`v2-dev` (never `main`). Version 2 will be integrated into `main` later through a
+reviewed PR and published under a new tag such as `v2.0.0`.
 
 ```bash
-npm test     # data layer, menu positioning, branch-title logic
+npm test       # data layer, menu positioning, branch-title logic (36 tests)
 npm run build  # tsc --noEmit + Vite production build
 ```
 
@@ -366,6 +371,17 @@ the maintenance history — read it before changing anything. The test suite
 specifically guards the invariants that matter most: branch isolation from the
 Main Line, journal de-duplication, annotation persistence, attachment safety,
 menu positioning bounds, and branch-title generation.
+
+### Known limitations in v1.0.0
+
+- **Windows only:** the verified distributable is an NSIS Windows installer; no
+  macOS or Linux packages are built or supported yet.
+- **Single-device, local storage:** no cloud sync, accounts, or multi-device
+  access; back up `innertalk.sqlite` and `attachments/` yourself.
+- **No AI by design:** both sides of every conversation are written manually.
+- **Unsigned installer:** Windows SmartScreen may show a warning on first run.
+- **Testing scope:** automated tests cover the data layer and pure UI helpers,
+  not end-to-end UI interaction.
 
 ---
 

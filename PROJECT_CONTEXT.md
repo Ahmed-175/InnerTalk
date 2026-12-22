@@ -1,6 +1,6 @@
 # InnerTalk — Project Context
 
-_Last updated: UI/UX refinements — UX4 complete (message spacing). All round-3 tasks done._
+_Last updated: Version 1.0.0 release frozen on `main`; `v2-dev` created for Version 2 development._
 
 ## Product
 
@@ -19,7 +19,7 @@ Arabic-first RTL editorial UI (IBM Plex Sans Arabic bundled), light/dark themes,
 | Splash | `splash.html`, `public/icon.png` | Official artwork, warm off-white background |
 
 Run: `npm start` (build + Electron) · Tests: `npm test` (node:test, `tests/db.test.cjs`) ·
-Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
+Installer: `npm run dist` → `release/InnerTalk Setup 1.0.0.exe`
 
 ## Data model (SQLite)
 
@@ -55,7 +55,8 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 - sql.js over better-sqlite3: no native ABI/build step, works in dev and packaged app (WASM ships `asarUnpack`ed).
 - Renderer ↔ main only through the whitelisted `invoke(method, args)` bridge; method list in `db.cjs` (`METHODS`).
 - Deep links via URL hash: `#/c/<conversationId>/<branchId>`, `#/<view>` (used for screenshots/tests).
-- Git workflow: one branch + PR per task, merged to `main` sequentially. `gh` CLI is not installed; PRs are created/merged via the GitHub API using the locally stored git credential.
+- Git workflow (V1, frozen): one branch + PR per task, merged to `main` sequentially. `gh` CLI is not installed; releases and PRs are created/merged via the GitHub API using the locally stored git credential.
+- Git workflow (V2, active): `main` stays at the `v1.0.0` release; all Version 2 work branches off `v2-dev`, is tested, documented in `PROJECT_CONTEXT.md`, committed, pushed, PR'd to `v2-dev`, and merged only after checks/review. Never target `main` for ordinary V2 development. Integrate V2 into `main` later via a reviewed PR and publish under a new tag (`v2.0.0`).
 
 ## Maintenance log
 
@@ -79,3 +80,10 @@ Installer: `npm run dist` → `release/InnerTalk Setup 0.1.0.exe`
 - **UX2 — Message editing experience:** ✅ Done. Inline editor is now a roomy paragraph editor (`.msg-editor` in `styles.css`): same `--reader-size` typography and 1.95 line-height as reading view, `dir=auto` (RTL/LTR), min-height 150px, auto-grows with content up to 48vh then scrolls (`autosizeEditor` + layout effect, caret placed at end on open), preserved content, واضح Save/Cancel row with shortcut hints; Ctrl/Cmd+Enter saves, Escape cancels. Tests: 36/36 pass; build ✓; screenshot verified (editor opened via context menu on a long Arabic message, height fits content).
 - **UX3 — Markdown typography redesign:** ✅ Done. Rewrote the `.msg-md` system in `styles.css` as one scale derived from `--reader-size`: headings h1–h6 (1.45/1.28/1.16/1.05/1em, 1.6 line-height, balanced 1.15em/.5em margins), paragraphs .75em rhythm at 1.95 line-height, lists with `padding-inline-start:1.7em` and nested-list indent, blockquotes, hr, tables (soft header row, hairline row borders, start-aligned), links with underline offset, images, inline code, and code blocks (consistent padding, lang label + copy button unchanged, highlighting untouched). First/last child margins zeroed so messages don't start/end with stray space. Stored Markdown untouched. Tests: 36/36 pass; build ✓; screenshots verified with a rich Arabic Markdown message (headings, nested lists, blockquote, table) in the Main Line.
 - **UX4 — Excessive bottom spacing fix:** ✅ Done. Root causes were stacked rules, fixed at source in `styles.css`/`Conversation.tsx`: message card bottom padding 20→16px (top 18→15px), `.thread` gap 16→10px and margin-top 26→0 (`.thread-head` now owns the single 14px gap after the heading, was 6+12+26=44px stacked), workspace bottom padding 30→16px, analysis section top margin 40→24px. Net: ~26px between cards (was ~36px), compact heading→first-message distance, no large void after the final message. No negative-margin hacks. Tests: 36/36 pass; build ✓; screenshot verified (consecutive cards, tags, heading spacing).
+
+## Version 1.0.0 baseline (frozen)
+
+- Tag `v1.0.0` on `main`; `v2-dev` starts from the exact same commit. `main` is stable V1 and receives no ordinary V2 development.
+- Package version bumped `0.1.0` → `1.0.0` (release bookkeeping only; no feature or behavioral change). Windows NSIS installer: `release/InnerTalk Setup 1.0.0.exe` (gitignored build output).
+- V1 verification: `npm test` 36/36 pass; `npm run build` (`tsc --noEmit && vite build`) succeeds; Electron launches cleanly with a fresh user-data directory and renders the Library; installer SHA-512 verification performed.
+- Known V1 limitations: Windows only (NSIS installer; no macOS/Linux packages); single-device local SQLite storage with no cloud sync or accounts; no AI by design; no automated UI/E2E test suite (tests cover DB invariants, annotation-menu geometry, branch-title generation); installer is unsigned (Windows SmartScreen warning possible); bundled `.webp` chess glyphs were supplied by the project owner and their license should be verified before any third-party redistribution.
