@@ -202,6 +202,12 @@ input[type='range'] { accent-color: var(--olive); }
 .ws-title { font-size: 34px; font-weight: 700; line-height: 1.45; outline: none; border: none; border-bottom: 1px solid transparent; width: 100%; background: none; resize: none; overflow: hidden; font-family: inherit; color: inherit; padding: 0; }
 .ws-title:hover, .ws-title:focus { border-bottom-color: var(--line); }
 .ws-meta { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; font-size: 13.5px; color: var(--muted); }
+/* Classic / Focus mode toggle (experiment) — quiet until hovered conceptually */
+.mode-toggle { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 99px; overflow: hidden; background: var(--surface); }
+.mode-toggle button { padding: 3px 13px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.mode-toggle button.on { background: var(--olive); color: #fff; }
+[data-theme='dark'] .mode-toggle button.on { color: #171a10; }
+.mode-toggle button:not(.on):hover { color: var(--olive-deep); background: var(--olive-soft); }
 .crumbs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14.5px; color: var(--muted); margin: 18px 0 4px; }
 .crumbs button { color: var(--ink-soft); font-weight: 600; padding: 3px 6px; border-radius: 6px; }
 .crumbs button:hover { background: var(--olive-soft); }

@@ -764,6 +764,14 @@ function SettingsView(p: { en: boolean; data: Bootstrap; set: (k: string, v: str
           </select>
         </div>
         <div className="setting-row">
+          <div><div className="lbl">{en ? 'Writing mode' : 'وضع الكتابة'}</div>
+            <div className="desc">{en ? 'Classic is the calm everyday composer. Focus adds a roomy editor with live preview, slash commands, chapters and sparks — same conversations and messages either way. You can switch any time from a conversation header.' : 'الكلاسيكي هو المُحرّر اليومي الهادئ. التركيز يضيف محرّرًا واسعًا بمعاينة مباشرة وأوامر مائلة وفصولًا وشرارات — ونفس المحادثات والرسائل في الحالتين. يمكنك التبديل في أي وقت من رأس المحادثة.'}</div></div>
+          <select className="input" style={{ width: 170 }} value={s.writing_mode === 'focus' ? 'focus' : 'classic'} onChange={e => void p.set('writing_mode', e.target.value)}>
+            <option value="classic">{en ? 'Classic' : 'كلاسيكي'}</option>
+            <option value="focus">{en ? 'Focus (experimental)' : 'تركيز (تجريبي)'}</option>
+          </select>
+        </div>
+        <div className="setting-row">
           <div><div className="lbl">{en ? 'Interface language' : 'لغة الواجهة'}</div>
             <div className="desc">{en ? 'Arabic is the primary language; English flips the layout to LTR.' : 'العربية هي اللغة الأساسية؛ والإنجليزية تعكس الاتجاه إلى LTR.'}</div></div>
           <select className="input" style={{ width: 170 }} value={s.lang || 'ar'} onChange={e => void p.set('lang', e.target.value)}>

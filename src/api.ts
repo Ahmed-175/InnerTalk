@@ -16,6 +16,11 @@ export interface Message {
   position: number; created_at: string; updated_at: string; annotationIds: string[];
   attachments?: Attachment[];
   reply_to_id?: string | null;
+  is_spark?: number;
+}
+export interface Chapter {
+  id: string; conversation_id: string; branch_id: string; start_message_id: string;
+  title: string; created_at: string; updated_at: string;
 }
 export interface Branch {
   id: string; conversation_id: string; parent_branch_id: string | null;
@@ -25,6 +30,7 @@ export interface Branch {
 export interface Conversation {
   id: string; title: string; topic_id: string | null; is_journal: number; isJournal?: boolean;
   journal_date?: string | null; created_at: string; updated_at: string; branches: Branch[];
+  chapters?: Chapter[];
 }
 export interface AnalysisResult {
   id: string; scope_type: 'message' | 'branch' | 'conversation'; scope_id: string;
@@ -35,6 +41,7 @@ export interface Bootstrap {
   journalEntries: { date: string; conversation_id: string }[];
   analysis: AnalysisResult[]; settings: Record<string, string>;
   attachments?: Attachment[];
+  chapters?: Chapter[];
 }
 export interface SearchHit {
   type: string; id: string; title?: string; content?: string; conversationId?: string;
@@ -80,6 +87,11 @@ export const api = {
   deleteAnnotation: (id: string) => invoke<string>('deleteAnnotation', { id }),
   toggleAnnotation: (messageId: string, annotationId: string) =>
     invoke<boolean>('toggleMessageAnnotation', { messageId, annotationId }),
+  createChapter: (a: { conversationId: string; branchId: string; startMessageId: string; title: string }) =>
+    invoke<string>('createChapter', a),
+  renameChapter: (id: string, title: string) => invoke<string>('renameChapter', { id, title }),
+  deleteChapter: (id: string) => invoke<string>('deleteChapter', { id }),
+  toggleSpark: (messageId: string) => invoke<boolean>('toggleSpark', { messageId }),
   createAnalysis: (a: { scopeType: string; scopeId: string; content: string; provider?: string }) =>
     invoke<string>('createAnalysis', a),
   deleteAnalysis: (id: string) => invoke<string>('deleteAnalysis', { id }),

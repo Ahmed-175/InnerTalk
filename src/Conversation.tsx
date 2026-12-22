@@ -28,6 +28,8 @@ interface Props {
 
 export default function ConversationWorkspace({ conv, data, lang, refresh, toast, initialBranchId }: Props) {
   const en = lang === 'en';
+  const focus = data.settings.writing_mode === 'focus';
+  const setMode = async (m: 'classic' | 'focus') => { await api.setSetting('writing_mode', m); await refresh(); };
   const [branchId, setBranchId] = useState<string>(() => initialBranchId || conv.branches.find(b => b.kind === 'main')?.id || '');
   const [title, setTitle] = useState(conv.title);
   const [draft, setDraft] = useState('');
@@ -304,7 +306,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   if (!branch) return <div className="empty"><div className="big">{en ? 'No branches yet.' : 'لا توجد فروع بعد.'}</div></div>;
 
   return (
-    <div className="workspace">
+    <div className={`workspace ${focus ? 'focus-mode' : ''}`}>
       <div className="ws-main">
         <div className="ws-scroll">
           <div className="ws-inner">
@@ -329,6 +331,12 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                 </select>
                 <span>·</span>
                 <span>{conv.branches.length} {en ? 'branches' : 'فرعًا'} · {conv.branches.reduce((n, b) => n + b.messages.length, 0)} {en ? 'messages' : 'رسالة'}</span>
+                <span aria-hidden="true">·</span>
+                <span className="mode-toggle" role="tablist" aria-label={en ? 'Writing mode' : 'وضع الكتابة'}
+                  title={en ? 'Classic keeps the calm everyday composer. Focus adds a roomy editor, slash commands, chapters and sparks — same conversations, nothing moves.' : 'الكلاسيكي يبقي المُحرّر اليومي الهادئ. التركيز يضيف محرّرًا واسعًا وأوامر مائلة وفصولًا وشرارات — نفس المحادثات، لا شيء يتحرك.'}>
+                  <button role="tab" aria-selected={!focus} className={!focus ? 'on' : ''} onClick={() => void setMode('classic')}>{en ? 'Classic' : 'كلاسيكي'}</button>
+                  <button role="tab" aria-selected={focus} className={focus ? 'on' : ''} onClick={() => void setMode('focus')}>{en ? 'Focus' : 'تركيز'}</button>
+                </span>
               </div>
 
               <nav className="crumbs" aria-label="breadcrumb">
