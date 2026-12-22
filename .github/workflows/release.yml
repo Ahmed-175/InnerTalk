@@ -117,9 +117,11 @@ jobs:
             gh @createArgs
           } else {
             # Release already exists: never overwrite its notes or assets.
+            $version = node -p "require('./package.json').version"
             $existing = gh release view $tag --json assets | ConvertFrom-Json
-            if ($existing.assets.name -contains $assetName) {
-              "Asset '$assetName' is already attached to '$tag'; skipping upload."
+            $alreadyPresent = @($existing.assets.name | Where-Object { $_ -like 'InnerTalk*' -and $_ -match [regex]::Escape($version) }).Count -gt 0
+            if ($alreadyPresent) {
+              "Installer for $version is already attached to '$tag'; skipping upload."
             } else {
               gh release upload $tag $installer
             }
