@@ -372,6 +372,24 @@ specifically guards the invariants that matter most: branch isolation from the
 Main Line, journal de-duplication, annotation persistence, attachment safety,
 menu positioning bounds, and branch-title generation.
 
+### Releasing (automated on GitHub)
+
+Releases are built and published entirely on GitHub-hosted Windows runners by
+`.github/workflows/release.yml`; no local installer build or upload is needed.
+After changes are merged and verified, push a semantic version tag:
+
+```bash
+git tag -a v1.0.1 -m "InnerTalk v1.0.1"
+git push origin v1.0.1
+```
+
+The tag triggers `npm ci`, `npm test`, `npm run build`, and `npm run dist`, verifies
+the installer checksum, and publishes `InnerTalk Setup <version>.exe` (Windows x64)
+to the matching GitHub Release. Tags with a prerelease suffix (e.g. `v1.0.1-rc.1`)
+publish as prereleases. Ordinary commits do not trigger releases. To troubleshoot,
+inspect the failing step in the **Actions** tab; a failed run publishes nothing and
+can be re-run safely once fixed. See `PROJECT_CONTEXT.md` for details.
+
 ### Known limitations in v1.0.0
 
 - **Windows only:** the verified distributable is an NSIS Windows installer; no

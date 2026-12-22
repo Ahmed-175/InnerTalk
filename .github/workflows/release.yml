@@ -1,0 +1,124 @@
+name: Release Windows Installer
+
+# Triggered only by version tags (v1.0.0, v1.0.1, v1.1.0, v2.0.0, ...).
+# Ordinary development pushes never trigger a production release.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build and publish (Windows x64)
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js and npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Cache electron-builder packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\electron-builder\Cache
+            ~\AppData\Local\electron\Cache
+          key: ${{ runner.os }}-electron-builder-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-builder-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Set package version from tag
+        env:
+          TAG: ${{ github.ref_name }}
+        shell: pwsh
+        run: |
+          $version = $env:TAG -replace '^v', ''
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Tag '$($env:TAG)' is not semantic versioning (expected e.g. v1.0.0, v1.0.1, v1.1.0, v2.0.0)"
+          }
+          npm version $version --no-git-tag-version
+
+      - name: Production build
+        run: npm run build
+
+      - name: Build Windows x64 installer
+        run: npm run dist
+
+      - name: Verify installer
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $installers = @(Get-ChildItem -Path 'release' -Filter 'InnerTalk Setup *.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected exactly one installer in release/, found $($installers.Count)" }
+          $file = $installers[0]
+          if ($file.Name -ne "InnerTalk Setup $version.exe") { throw "Installer '$($file.Name)' does not match package version '$version'" }
+          if ($file.Length -lt 10MB) { throw "Installer is unexpectedly small: $($file.Length) bytes" }
+          $expectedHash = [regex]::Match((Get-Content 'release\latest.yml' -Raw), 'sha512:\s*(\S+)').Groups[1].Value
+          if (-not $expectedHash) { throw 'Could not read sha512 from release/latest.yml' }
+          $sha512 = [System.Security.Cryptography.SHA512]::Create()
+          try {
+            $stream = [System.IO.File]::OpenRead($file.FullName)
+            try { $actualHash = [Convert]::ToBase64String($sha512.ComputeHash($stream)) }
+            finally { $stream.Dispose() }
+          } finally { $sha512.Dispose() }
+          if ($actualHash -ne $expectedHash) { throw 'Installer SHA-512 does not match latest.yml' }
+          "Verified $($file.Name) ($($file.Length) bytes; SHA-512 matches latest.yml)"
+
+      - name: Upload workflow artifact for diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: innertalk-windows-x64
+          path: |
+            release/InnerTalk Setup *.exe
+            release/latest.yml
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = $env:TAG
+          $installer = (Get-ChildItem -Path 'release' -Filter 'InnerTalk Setup *.exe' -File)[0].FullName
+          $assetName = [System.IO.Path]::GetFileName($installer)
+          $isPrerelease = $tag -match '-(alpha|beta|rc|preview|dev)(\.|$)'
+
+          gh release view $tag --json tagName > $null 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            $createArgs = @('release', 'create', $tag, '--title', "InnerTalk $tag", '--generate-notes')
+            if ($isPrerelease) { $createArgs += '--prerelease' }
+            $createArgs += $installer
+            gh @createArgs
+          } else {
+            # Release already exists: never overwrite its notes or assets.
+            $existing = gh release view $tag --json assets | ConvertFrom-Json
+            if ($existing.assets.name -contains $assetName) {
+              "Asset '$assetName' is already attached to '$tag'; skipping upload."
+            } else {
+              gh release upload $tag $installer
+            }
+          }
