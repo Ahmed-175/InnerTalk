@@ -57,6 +57,7 @@ Installer: `npm run dist` → `release/InnerTalk Setup 1.0.0.exe`
 - Deep links via URL hash: `#/c/<conversationId>/<branchId>`, `#/<view>` (used for screenshots/tests).
 - Git workflow (V1, frozen): one branch + PR per task, merged to `main` sequentially. `gh` CLI is not installed; releases and PRs are created/merged via the GitHub API using the locally stored git credential.
 - Git workflow (V2, active): `main` stays at the `v1.0.0` release; all Version 2 work branches off `v2-dev`, is tested, documented in `PROJECT_CONTEXT.md`, committed, pushed, PR'd to `v2-dev`, and merged only after checks/review. Never target `main` for ordinary V2 development. Integrate V2 into `main` later via a reviewed PR and publish under a new tag (`v2.0.0`).
+- Releases are automated by `.github/workflows/release.yml` on GitHub-hosted `windows-latest` runners: version tag push → `npm ci`/`npm test`/`npm run build`/`npm run dist` → SHA-512 check → `gh release` publish using `GITHUB_TOKEN`. No local installer build or manual upload is needed.
 
 ## Maintenance log
 
@@ -87,3 +88,12 @@ Installer: `npm run dist` → `release/InnerTalk Setup 1.0.0.exe`
 - Package version bumped `0.1.0` → `1.0.0` (release bookkeeping only; no feature or behavioral change). Windows NSIS installer: `release/InnerTalk Setup 1.0.0.exe` (gitignored build output).
 - V1 verification: `npm test` 36/36 pass; `npm run build` (`tsc --noEmit && vite build`) succeeds; Electron launches cleanly with a fresh user-data directory and renders the Library; installer SHA-512 verification performed.
 - Known V1 limitations: Windows only (NSIS installer; no macOS/Linux packages); single-device local SQLite storage with no cloud sync or accounts; no AI by design; no automated UI/E2E test suite (tests cover DB invariants, annotation-menu geometry, branch-title generation); installer is unsigned (Windows SmartScreen warning possible); bundled `.webp` chess glyphs were supplied by the project owner and their license should be verified before any third-party redistribution.
+
+## Automated releases (GitHub Actions)
+
+Workflow: `.github/workflows/release.yml` (trigger: pushed tags matching `v*` only; `permissions: contents: read` globally, `contents: write` on the release job; uses `GITHUB_TOKEN`).
+
+- **Create a release:** push a SemVer tag from the reviewed commit (`git tag -a v1.0.1 -m "InnerTalk v1.0.1" && git push origin v1.0.1`). Ordinary commits never trigger a release; prerelease tags like `v1.0.1-rc.1` are published as prereleases.
+- **What GitHub does:** `windows-latest` runner → `npm ci` → `npm test` → set package version from tag → `npm run build` → `npm run dist` (NSIS `InnerTalk Setup <version>.exe`, x64) → SHA-512 verification against `release/latest.yml` → workflow artifact upload → create the matching GitHub Release (commit-generated notes) or attach only missing assets to an existing release.
+- **Where installers land:** the GitHub Release for the tag (`Releases` page) plus a 7-day Actions artifact for diagnostics.
+- **Troubleshooting:** check the `Release Windows Installer` run in the Actions tab, expand the failing step (tests, build, `electron-builder`, verification, or `gh release`), confirm Actions has read/write permissions and `GITHUB_TOKEN` can create releases, then fix on `v2-dev`, merge, and push a new tag — never overwrite an existing tag or release. Re-running a failed job is safe: existing assets are skipped rather than overwritten.
