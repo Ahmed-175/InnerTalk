@@ -10,13 +10,14 @@
     "build": "tsc --noEmit && vite build",
     "start": "npm run build && electron electron/main.cjs",
     "start:dev": "cross-env INNERTALK_DEV=1 electron electron/main.cjs",
-    "test": "node --test tests/db.test.cjs tests/annpos.test.mjs tests/branchTitle.test.mjs tests/focus.test.cjs tests/chapters.test.mjs",
+    "test": "node --test tests/db.test.cjs tests/annpos.test.mjs tests/branchTitle.test.mjs tests/focus.test.cjs tests/chapters.test.mjs tests/focusEdit.test.mjs",
     "dist": "npm run build && electron-builder"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-arabic": "^5.2.5",
     "dompurify": "^3.5.2",
     "highlight.js": "^11.13.0",
+    "katex": "^0.19.1",
     "marked": "^18.4.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

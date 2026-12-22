@@ -531,3 +531,65 @@ input[type='range'] { accent-color: var(--olive); }
 .viewer-fig figcaption { display: flex; gap: 18px; align-items: center; color: #fff; font-size: 15px; }
 .viewer-img { max-width: min(92vw, 1100px); max-height: 82vh; border-radius: 12px; }
 .pdf-frame { width: min(92vw, 1000px); height: 82vh; background: #fff; border-radius: 12px; border: none; }
+
+/* ---------- Focus Mode editor (experiment) ---------- */
+.workspace.focus-mode .ws-inner, .workspace.focus-mode .composer-inner { max-width: 940px; }
+.workspace.focus-mode .message { max-width: 92%; }
+.focus-editor { }
+.focus-toolbar {
+  display: flex; align-items: center; gap: 2px; flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.focus-tool {
+  min-width: 34px; padding: 5px 9px; border-radius: 8px;
+  font-size: 14px; font-weight: 600; color: var(--muted);
+}
+.focus-tool:hover { background: var(--olive-soft); color: var(--olive-deep); }
+.focus-tool.on { background: var(--olive); color: #fff; }
+[data-theme='dark'] .focus-tool.on { color: #171a10; }
+.focus-toolbar-spacer { flex: 1; }
+.focus-preview-btn { font-size: 13px; }
+.focus-edit-wrap { position: relative; }
+.focus-textarea {
+  width: 100%; resize: none; overflow-y: auto;
+  font-size: var(--reader-size); line-height: 1.95;
+  padding: 16px 18px; background: var(--bg); border-radius: 12px;
+}
+.msg-edit .focus-textarea { background: var(--surface); }
+.slash-menu {
+  position: absolute; bottom: calc(100% + 8px); inset-inline-start: 12px; z-index: 40;
+  width: 260px; max-height: 300px; overflow-y: auto;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px;
+  padding: 6px; box-shadow: 0 10px 28px rgba(30, 26, 16, .12);
+}
+.slash-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: start;
+  padding: 8px 10px; border-radius: 8px; font-size: 15px; color: var(--ink-soft);
+}
+.slash-item:hover, .slash-item.active { background: var(--olive-soft); color: var(--olive-deep); }
+.slash-ico {
+  width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; font-weight: 700;
+  background: var(--bg-soft); color: var(--ink-soft);
+}
+.focus-preview {
+  margin-top: 12px; padding: 18px 20px; border: 1px dashed var(--line-strong);
+  border-radius: 12px; background: var(--surface);
+}
+.focus-preview-label { font-size: 12.5px; font-weight: 700; color: var(--olive); margin-bottom: 10px; letter-spacing: .02em; }
+.focus-preview-empty { color: var(--muted); font-size: 15px; line-height: 1.9; }
+.focus-preview .msg-body { font-size: var(--reader-size); }
+
+/* ---------- math (KaTeX) & task lists ---------- */
+.msg-md .math-display { margin: .45em 0; text-align: center; overflow-x: auto; padding: .1em 0; }
+.msg-md .math-inline { white-space: nowrap; }
+.msg-md .math-error {
+  font-family: ui-monospace, Consolas, monospace; font-size: .82em; direction: ltr;
+  background: var(--danger-soft); color: var(--danger); border-radius: 6px; padding: .1em .4em;
+}
+.msg-md li:has(> input[type='checkbox']) { list-style: none; margin-inline-start: -1.7em; }
+.msg-md input[type='checkbox'] {
+  width: 1.05em; height: 1.05em; accent-color: var(--olive);
+  margin-inline-end: .55em; vertical-align: -.12em; cursor: default;
+}
+.msg-md li:has(> input[type='checkbox']:checked) { color: var(--muted); }

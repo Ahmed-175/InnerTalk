@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { computeAnnotationMenuPosition, type AnnMenuPosition } from './annPos.mjs';
 import { api, excerpt, fmtDate, type Attachment, type Bootstrap, type Branch, type Conversation as Conv, type Message, type PendingAttachment } from './api';
 import MessageBody from './MessageBody';
+import FocusEditor from './FocusEditor';
 import { branchDisplayTitle } from './branchTitle.mjs';
 
 const fmtSize = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
@@ -405,6 +406,10 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
 
                 {editing === m.id ? (
                   <div className="msg-edit">
+                    {focus ? (
+                      <FocusEditor value={editText} onChange={setEditText} en={en} rows={4} autoFocus
+                        onSubmit={() => void (async () => { await api.updateMessage({ id: m.id, content: editText }); setEditing(null); await refresh(); })()} />
+                    ) : (
                     <textarea
                       ref={editRef} className="textarea msg-editor" dir="auto" value={editText}
                       onChange={e => { setEditText(e.target.value); autosizeEditor(); }}
@@ -418,6 +423,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                         }
                       }}
                     />
+                    )}
                     <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center' }}>
                       <button className="btn small primary" onClick={async () => { await api.updateMessage({ id: m.id, content: editText }); setEditing(null); await refresh(); }}>
                         {en ? 'Save' : 'حفظ'}
@@ -571,13 +577,20 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                 ))}
               </div>
             )}
-            <textarea
-              dir="auto" value={draft} onChange={e => setDraft(e.target.value)}
-              onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void send(); } }}
-              placeholder={sender === 'me'
-                ? (en ? 'Write a thought… Markdown and code fences are supported.' : 'اكتب فكرة… يدعم Markdown وكتل الكود.')
-                : (en ? 'Respond to yourself from another perspective…' : 'ردّ على نفسك من منظور آخر…')}
-            />
+            {focus ? (
+              <FocusEditor value={draft} onChange={setDraft} en={en} rows={4} onSubmit={() => void send()}
+                placeholder={sender === 'me'
+                  ? (en ? 'Write freely… type / for blocks — headings, lists, checklists, equations, tables. Ctrl+Enter adds the message.' : 'اكتب بحرية… اكتب / للكتل — عناوين وقوائم ومهام ومعادلات وجداول. Ctrl+Enter لإضافة الرسالة.')
+                  : (en ? 'Respond to yourself from another perspective… / inserts a block.' : 'ردّ على نفسك من منظور آخر… / تُدرج كتلة.')} />
+            ) : (
+              <textarea
+                dir="auto" value={draft} onChange={e => setDraft(e.target.value)}
+                onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void send(); } }}
+                placeholder={sender === 'me'
+                  ? (en ? 'Write a thought… Markdown and code fences are supported.' : 'اكتب فكرة… يدعم Markdown وكتل الكود.')
+                  : (en ? 'Respond to yourself from another perspective…' : 'ردّ على نفسك من منظور آخر…')}
+              />
+            )}
             <div className="composer-row">
               <span style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
                 <button className="btn small" onClick={() => void pickFiles()}>📎 {en ? 'Attach file' : 'إرفاق ملف'}</button>
