@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { computeAnnotationMenuPosition, type AnnMenuPosition } from './annPos.mjs';
 import { api, excerpt, fmtDate, type Attachment, type Bootstrap, type Branch, type Conversation as Conv, type Message, type PendingAttachment } from './api';
 import MessageBody from './MessageBody';
 import FocusEditor from './FocusEditor';
 import { branchDisplayTitle } from './branchTitle.mjs';
+import { chapterSections } from './chapters.mjs';
 
 const fmtSize = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 
@@ -68,6 +69,11 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const [viewer, setViewer] = useState<Attachment | null>(null);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [chapterFrom, setChapterFrom] = useState<Message | null>(null);
+  const [chapterTitle, setChapterTitle] = useState('');
+  const [renamingChapter, setRenamingChapter] = useState<string | null>(null);
+  const [renameTitle, setRenameTitle] = useState('');
+  const [lastSparkId, setLastSparkId] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; m: Message } | null>(null);
   const ctxRef = useRef<HTMLDivElement>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
@@ -138,7 +144,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const openCtxMenu = (e: ReactMouseEvent, m: Message) => {
     if (editing === m.id) return; // keep the native menu while editing
     e.preventDefault();
-    const W = 248, H = 330, pad = 8;
+    const W = 248, H = focus ? 420 : 380, pad = 8;
     const x = Math.max(pad, Math.min(e.clientX, window.innerWidth - W - pad));
     const y = Math.max(pad, Math.min(e.clientY, window.innerHeight - H - pad));
     setCtxMenu({ x, y, m });
@@ -225,6 +231,29 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const originMsg = branch?.origin_message_id ? allMessages.get(branch.origin_message_id) : undefined;
   const siblingBranches = branch ? (childrenByParent.get(branch.parent_branch_id || '__root__') || []) : [];
   const childBranches = branch ? (childrenByParent.get(branch.id) || []) : [];
+
+  // Chapters + sparks (Focus experiment) — derived fresh; same data in both modes.
+  const branchChapters = useMemo(
+    () => (conv.chapters || []).filter(ch => ch.branch_id === branch?.id),
+    [conv.chapters, branch?.id],
+  );
+  const chapterAt = useMemo(() => new Map(branchChapters.map(ch => [ch.start_message_id, ch] as const)), [branchChapters]);
+  const chapterCountAt = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of chapterSections(branch?.messages || [], branchChapters)) {
+      if (s.chapter) counts.set(s.chapter.start_message_id, s.count);
+    }
+    return counts;
+  }, [branch?.messages, branchChapters]);
+  const sparksHere = useMemo(() => (branch?.messages || []).filter(m => !!m.is_spark), [branch?.messages]);
+  const jumpSpark = (dir: 1 | -1) => {
+    if (!sparksHere.length) return;
+    const cur = sparksHere.findIndex(m => m.id === lastSparkId);
+    const idx = cur === -1 ? (dir === 1 ? 0 : sparksHere.length - 1)
+      : (cur + dir + sparksHere.length) % sparksHere.length;
+    setLastSparkId(sparksHere[idx].id);
+    jumpToMessage(sparksHere[idx].id);
+  };
 
   const branchAnalysis = data.analysis.filter(a => a.scope_type === 'branch' && a.scope_id === branch?.id);
   const convAnalysis = data.analysis.filter(a => a.scope_type === 'conversation' && a.scope_id === conv.id);
@@ -338,6 +367,16 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                   <button role="tab" aria-selected={!focus} className={!focus ? 'on' : ''} onClick={() => void setMode('classic')}>{en ? 'Classic' : 'كلاسيكي'}</button>
                   <button role="tab" aria-selected={focus} className={focus ? 'on' : ''} onClick={() => void setMode('focus')}>{en ? 'Focus' : 'تركيز'}</button>
                 </span>
+                {focus && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="spark-nav" title={en ? 'Sparks mark important messages in this line — navigate between them' : 'الشرارات تُميّز الرسائل المهمة في هذا الخط — تنقّل بينها'}>
+                      <span className="spark-count">✦ {sparksHere.length}</span>
+                      <button disabled={!sparksHere.length} onClick={() => jumpSpark(-1)} title={en ? 'Previous spark' : 'الشرارة السابقة'}>↑</button>
+                      <button disabled={!sparksHere.length} onClick={() => jumpSpark(1)} title={en ? 'Next spark' : 'الشرارة التالية'}>↓</button>
+                    </span>
+                  </>
+                )}
               </div>
 
               <nav className="crumbs" aria-label="breadcrumb">
@@ -365,6 +404,21 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                   ))}
                 </div>
               )}
+
+              {branchChapters.length > 0 && (
+                <nav className="chapter-nav" aria-label={en ? 'Chapters' : 'الفصول'}>
+                  <span className="chapter-nav-lbl">{en ? 'Chapters' : 'الفصول'}</span>
+                  {[...branchChapters]
+                    .sort((a, b) => branch.messages.findIndex(m => m.id === a.start_message_id) - branch.messages.findIndex(m => m.id === b.start_message_id))
+                    .map(ch => (
+                      <button key={ch.id} className="chapter-chip" onClick={() => jumpToMessage(ch.start_message_id)}
+                        title={en ? 'Go to this chapter' : 'الانتقال إلى هذا الفصل'}>
+                        <span dir="auto">{ch.title}</span>
+                        <span className="chapter-chip-count">{chapterCountAt.get(ch.start_message_id) ?? 0}</span>
+                      </button>
+                    ))}
+                </nav>
+              )}
             </div>
 
             <div className="thread-head">
@@ -383,11 +437,49 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
             )}
 
             <div className="thread">
-            {branch.messages.map(m => (
-              <article key={m.id} id={`msg-${m.id}`} className={`message ${m.sender} ${flashId === m.id ? 'flash' : ''}`}
+            {branch.messages.map(m => {
+              const chHere = chapterAt.get(m.id);
+              return (
+              <Fragment key={m.id}>
+                {chHere && (
+                  <div className="chapter-head">
+                    <span className="chapter-eyebrow">{en ? 'Chapter' : 'فصل'}</span>
+                    {focus && renamingChapter === chHere.id ? (
+                      <span className="chapter-rename">
+                        <input className="input chapter-rename-input" dir="auto" value={renameTitle} autoFocus
+                          onChange={e => setRenameTitle(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') void (async () => { if (renameTitle.trim()) { await api.renameChapter(chHere.id, renameTitle.trim()); } setRenamingChapter(null); await refresh(); })();
+                            if (e.key === 'Escape') setRenamingChapter(null);
+                          }} />
+                        <button className="btn small primary" onClick={async () => { if (renameTitle.trim()) await api.renameChapter(chHere.id, renameTitle.trim()); setRenamingChapter(null); await refresh(); }}>{en ? 'Save' : 'حفظ'}</button>
+                        <button className="btn small" onClick={() => setRenamingChapter(null)}>{en ? 'Cancel' : 'إلغاء'}</button>
+                      </span>
+                    ) : (
+                      <>
+                        <span className="chapter-title" dir="auto">{chHere.title}</span>
+                        <span className="chapter-count">{chapterCountAt.get(m.id) ?? 0} {en ? 'messages' : 'رسالة'}</span>
+                        {focus && (
+                          <span className="chapter-actions">
+                            <button className="chapter-act" title={en ? 'Rename chapter' : 'إعادة تسمية الفصل'}
+                              onClick={() => { setRenamingChapter(chHere.id); setRenameTitle(chHere.title); }}>✎</button>
+                            <button className="chapter-act" title={en ? 'Remove chapter marker (messages stay)' : 'إزالة علامة الفصل (تبقى الرسائل)'}
+                              onClick={async () => {
+                                if (window.confirm(en ? 'Remove this chapter marker? No messages will be deleted.' : 'إزالة علامة هذا الفصل؟ لن تُحذف أي رسالة.')) {
+                                  await api.deleteChapter(chHere.id); await refresh();
+                                }
+                              }}>×</button>
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              <article id={`msg-${m.id}`} className={`message ${m.sender} ${m.is_spark ? 'sparked' : ''} ${flashId === m.id ? 'flash' : ''}`}
                 onContextMenu={e => openCtxMenu(e, m)}>
                 <div className="msg-head">
                   <span className={`sender ${m.sender}`}>{m.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'}</span>
+                  {!!m.is_spark && <span className="spark-mark" title={en ? 'Spark — an important message' : 'شرارة — رسالة مهمة'} aria-label="spark">✦</span>}
                   <span className="msg-time">{new Date(m.created_at).toLocaleString(en ? 'en-US' : 'ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
                   <span className="msg-anns">
                     {m.annotationIds.map(aid => {
@@ -509,7 +601,9 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                   </div>
                 ))}
               </article>
-            ))}
+              </Fragment>
+              );
+            })}
             </div>
 
             <div ref={endRef} />
@@ -630,6 +724,15 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
           <button className="ctx-item" onClick={() => { setBranchFrom(ctxMenu.m); setPreset('why-right'); setCtxMenu(null); }}>
             <span className="ctx-ico">↳</span><span>{en ? 'Branch from here' : 'فرع من هنا'}</span>
           </button>
+          <button className="ctx-item" onClick={async () => { const id = ctxMenu.m.id; setCtxMenu(null); await api.toggleSpark(id); await refresh(); }}>
+            <span className="ctx-ico" style={ctxMenu.m.is_spark ? { color: 'var(--spark)' } : undefined}>✦</span>
+            <span>{ctxMenu.m.is_spark ? (en ? 'Remove spark' : 'إزالة الشرارة') : (en ? 'Mark with a spark' : 'تمييز بشرارة')}</span>
+          </button>
+          {focus && !chapterAt.has(ctxMenu.m.id) && (
+            <button className="ctx-item" onClick={() => { setChapterFrom(ctxMenu.m); setChapterTitle(''); setCtxMenu(null); }}>
+              <span className="ctx-ico">§</span><span>{en ? 'Start a chapter here' : 'بدء فصل من هنا'}</span>
+            </button>
+          )}
           <button className="ctx-item" onClick={() => { setEditing(ctxMenu.m.id); setEditText(ctxMenu.m.content); setCtxMenu(null); }}>
             <span className="ctx-ico">✎</span><span>{en ? 'Edit' : 'تعديل'}</span>
           </button>
@@ -669,6 +772,29 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
               </span>
             </figcaption>
           </figure>
+        </div>
+      )}
+
+      {chapterFrom && (
+        <div className="modal-back" onClick={() => setChapterFrom(null)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <h3>{en ? 'Start a chapter here' : 'بدء فصل من هنا'}</h3>
+            <p className="sub">«{excerpt(chapterFrom.content, 140)}»<br />{en ? 'This message begins the chapter. Everything from here until the next chapter belongs to it — no messages move.' : 'تبدأ هذه الرسالة الفصل. كل ما يليها حتى الفصل التالي ينتمي إليه — ولا تتحرك أي رسالة.'}</p>
+            <div className="field">
+              <label>{en ? 'Chapter title' : 'عنوان الفصل'}</label>
+              <input className="input" dir="auto" value={chapterTitle} onChange={e => setChapterTitle(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && chapterTitle.trim()) void (async () => { await api.createChapter({ conversationId: conv.id, branchId: branch.id, startMessageId: chapterFrom.id, title: chapterTitle.trim() }); setChapterFrom(null); await refresh(); })(); }}
+                placeholder={en ? 'e.g. A new question' : 'مثال: سؤال جديد'} autoFocus />
+            </div>
+            <div className="modal-actions">
+              <button className="btn" onClick={() => setChapterFrom(null)}>{en ? 'Cancel' : 'إلغاء'}</button>
+              <button className="btn primary" disabled={!chapterTitle.trim()} onClick={async () => {
+                await api.createChapter({ conversationId: conv.id, branchId: branch.id, startMessageId: chapterFrom.id, title: chapterTitle.trim() });
+                setChapterFrom(null); await refresh();
+                toast(en ? 'Chapter created.' : 'أُنشئ الفصل.');
+              }}>{en ? 'Create chapter §' : 'إنشاء الفصل §'}</button>
+            </div>
+          </div>
         </div>
       )}
 
