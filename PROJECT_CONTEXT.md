@@ -97,3 +97,18 @@ Workflow: `.github/workflows/release.yml` (trigger: pushed tags matching `v*` on
 - **What GitHub does:** `windows-latest` runner → `npm ci` → `npm test` → set package version from tag → `npm run build` → `npm run dist -- --publish never` (NSIS `InnerTalk Setup <version>.exe`, x64; implicit electron-builder publishing disabled) → SHA-512 verification against `release/latest.yml` → workflow artifact upload → create the matching GitHub Release with `gh`/`GITHUB_TOKEN` (commit-generated notes) or attach only missing assets to an existing release.
 - **Where installers land:** the GitHub Release for the tag (`Releases` page) plus a 7-day Actions artifact for diagnostics.
 - **Troubleshooting:** check the `Release Windows Installer` run in the Actions tab, expand the failing step (tests, build, `electron-builder`, verification, or `gh release`), confirm Actions has read/write permissions and `GITHUB_TOKEN` can create releases, then fix on `v2-dev`, merge, and push a new tag — never overwrite an existing tag or release. Re-running a failed job is safe: existing assets are skipped rather than overwritten.
+
+## Focus Mode experiment (`experiment/focus-mode`)
+
+_Isolated experiment branched from `origin/v2-dev`. `main` and `v2-dev` are untouched; nothing here merges back automatically. The user reviews and decides._
+
+**Architecture findings (verified in code):** conversations own first-class `branches` (Main Line + nested branches, FK-isolated); `messages` belong to exactly one branch with per-branch `position`, `sender` (`me`|`myself`), Markdown `content`, `reply_to_id` (same-branch only), attachments (metadata in DB, binaries via `attach://`), and many-to-many chess `annotations`; `journal_entries` map one date → one conversation (journals are full conversations); `settings` is a key/value store driving `lang`/`theme`/`font_size`/`sidebar_collapsed`. Rendering: `MessageBody.tsx` (marked GFM + DOMPurify + highlight.js). Editing: roomy auto-growing textareas in `Conversation.tsx` (`Ctrl+Enter` save). Message actions live in a right-click context menu only.
+
+**Design decisions (no second conversation system, no data fork):**
+- Both modes share the same `conversations`/`branches`/`messages`. Mode is a single persisted setting `writing_mode` (`classic`|`focus`, default `classic`) — Classic UI is preserved byte-for-byte where possible; Focus only adds affordances.
+- Message `content` stays a plain Markdown string. Focus editing = larger textarea + live preview + `/` slash menu + minimal formatting toolbar; nothing is stored in a proprietary block format, so switching modes can never lose formatting. Advanced elements (math, tables, checklists) render from the same Markdown in Classic (graceful fallback, source preserved).
+- **Chapters** (new `chapters` table): per-branch sections anchored at a `start_message_id` (unique), with a user title. A chapter spans from its start message to the next chapter start in the same branch. Work in conversations and journals identically (journals are conversations). Renaming/removing a marker never deletes messages.
+- **Sparks** (new `messages.is_spark` flag): a bare visual marker on a message — no title/metadata, no separate note system. Count + prev/next navigation in the workspace.
+- Math: KaTeX (`$…$` inline, `$$…$$` block) rendered in `MessageBody`; LaTeX source stays in the stored Markdown.
+
+**Incremental plan:** (1) data layer — chapters + sparks schema/methods/export-import + tests; (2) mode-switching foundation (setting + toggle); (3) Focus writing experience (composer/editor, slash menu, live preview, KaTeX); (4) Chapters + Sparks UI; (5) verification in both modes + polish. Each step is tested, documented here, committed, and pushed to `experiment/focus-mode` only.
