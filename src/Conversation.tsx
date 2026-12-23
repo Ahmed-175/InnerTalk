@@ -5,6 +5,26 @@ import { api, excerpt, fmtDate, type Attachment, type Bootstrap, type Branch, ty
 import MessageBody from './MessageBody';
 import { branchDisplayTitle } from './branchTitle.mjs';
 import { activeChapterIndex, chapterByStartMessage, chapterPosition, markerFraction, orderedChapters } from './chapters.mjs';
+import { MAX_SPEAKERS, isPrimarySpeaker, nextSpeakerColor, speakerDisplayName, speakerForMessage, speakerList, speakerTint } from './speakers.mjs';
+import { applyFocusItem } from './focusEdit.mjs';
+
+/** Quiet insert toolbar for the Focus editor (plain Markdown snippets). */
+const FOCUS_TOOLS = [
+  { key: 'bold', label: 'B', titleEn: 'Bold', titleAr: 'عريض' },
+  { key: 'italic', label: 'I', titleEn: 'Italic', titleAr: 'مائل' },
+  { key: 'h1', label: 'H1', titleEn: 'Heading 1', titleAr: 'عنوان رئيسي' },
+  { key: 'h2', label: 'H2', titleEn: 'Heading 2', titleAr: 'عنوان فرعي' },
+  { key: 'bullet', label: '•', titleEn: 'Bulleted list', titleAr: 'قائمة نقطية' },
+  { key: 'numbered', label: '1.', titleEn: 'Numbered list', titleAr: 'قائمة مرقّمة' },
+  { key: 'checklist', label: '☑', titleEn: 'Checklist', titleAr: 'قائمة مهام' },
+  { key: 'quote', label: '❝', titleEn: 'Quote', titleAr: 'اقتباس' },
+  { key: 'code', label: '</>', titleEn: 'Code block', titleAr: 'كتلة كود' },
+  { key: 'inline-code', label: '`', titleEn: 'Inline code', titleAr: 'كود مضمّن' },
+  { key: 'math', label: 'fx', titleEn: 'Equation ($$…$$)', titleAr: 'معادلة ($$…$$)' },
+  { key: 'math-inline', label: 'x²', titleEn: 'Inline equation ($…$)', titleAr: 'معادلة مضمّنة ($…$)' },
+  { key: 'table', label: '▦', titleEn: 'Table', titleAr: 'جدول' },
+  { key: 'link', label: '🔗', titleEn: 'Link', titleAr: 'رابط' },
+];
 
 const fmtSize = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 
@@ -33,7 +53,23 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [branchId, setBranchId] = useState<string>(() => initialBranchId || conv.branches.find(b => b.kind === 'main')?.id || '');
   const [title, setTitle] = useState(conv.title);
   const [draft, setDraft] = useState('');
-  const [sender, setSender] = useState<'me' | 'myself'>('me');
+  // The active speaker (Me / Myself / a custom voice): the editor tint and the
+  // committed message's identity both follow this selection.
+  const [speakerId, setSpeakerId] = useState<string>('me');
+  const speakers = speakerList(data.speakers);
+  const activeSpeaker = speakers.find(s => s.id === speakerId) || speakers[0];
+  // Focus Mode is the primary writing workspace by default (persisted); the
+  // Conversation view keeps the classic thread + bottom composer.
+  const [focusMode, setFocusModeState] = useState<boolean>(() => data.settings.focus_mode !== '0');
+  const setFocusMode = async (m: boolean) => {
+    setFocusModeState(m);
+    if (wsTab !== 'content') switchTab('content');
+    try { await api.setSetting('focus_mode', m ? '1' : '0'); } catch { /* preference only */ }
+    requestAnimationFrame(() => focusActiveEditor());
+  };
+  const [speakerManageOpen, setSpeakerManageOpen] = useState(false);
+  const [newSpeakerName, setNewSpeakerName] = useState('');
+  const [newSpeakerColor, setNewSpeakerColor] = useState('#7ba0c4');
   const [branchFrom, setBranchFrom] = useState<Message | null>(null);
   const [preset, setPreset] = useState(PRESETS[0].key);
   const [customTitle, setCustomTitle] = useState('');
@@ -49,11 +85,19 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [annFor, setAnnFor] = useState<string | null>(null);
   const [annPos, setAnnPos] = useState<AnnMenuPosition | null>(null);
   // Unified editing: the message being edited is loaded into the main
-  // composer (below). The composer draft/sender/reply/attachments the user
+  // editor. The editor draft/speaker/reply/attachments the user
   // had before are stashed and restored on save or cancel — nothing is lost.
   const [editingMsg, setEditingMsg] = useState<Message | null>(null);
-  const stashRef = useRef<{ draft: string; sender: 'me' | 'myself'; replyTo: Message | null; pending: PendingAttachment[] } | null>(null);
+  const stashRef = useRef<{ draft: string; speakerId: string; replyTo: Message | null; pending: PendingAttachment[] } | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const focusEditorRef = useRef<HTMLTextAreaElement>(null);
+  const stageRef = useRef<HTMLElement>(null);
+  function focusActiveEditor(atEnd = true) {
+    const el = (focusMode ? focusEditorRef.current : composerRef.current) || focusEditorRef.current || composerRef.current;
+    if (!el) return;
+    el.focus();
+    if (atEnd) { try { const end = el.value.length; el.setSelectionRange(end, end); } catch { /* noop */ } }
+  }
   const autosizeComposer = () => {
     const el = composerRef.current;
     if (!el) return;
@@ -62,15 +106,15 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   };
   useLayoutEffect(() => {
     if (!editingMsg) return;
-    autosizeComposer();
-    const el = composerRef.current;
-    if (el) {
-      el.focus();
-      const end = el.value.length;
-      try { el.setSelectionRange(end, end); } catch { /* noop */ }
+    if (focusMode) {
+      stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      focusActiveEditor();
+    } else {
+      autosizeComposer();
+      focusActiveEditor();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingMsg?.id]);
+  }, [editingMsg?.id, focusMode]);
   // Comments on individual messages (independent of the message text itself).
   const [commentFor, setCommentFor] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
@@ -255,7 +299,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const chaptersByStart = useMemo(() => chapterByStartMessage(branchChapters), [branchChapters]);
 
   /* ----- unified editing through the main composer ----- */
-  const editDirty = !!editingMsg && (draft !== editingMsg.content || sender !== editingMsg.sender);
+  const editDirty = !!editingMsg && (draft !== editingMsg.content || speakerId !== (editingMsg.speaker_id || editingMsg.speakerId || editingMsg.sender));
   const confirmDiscardEdit = (): boolean => {
     if (!editingMsg || !editDirty) return true;
     return window.confirm(en
@@ -267,7 +311,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
     stashRef.current = null;
     if (s) {
       setDraft(s.draft);
-      setSender(s.sender);
+      setSpeakerId(s.speakerId);
       setReplyTo(s.replyTo);
       setPending(s.pending);
     } else {
@@ -275,19 +319,19 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
     }
   };
   const startEdit = (m: Message) => {
-    if (editingMsg?.id === m.id) { composerRef.current?.focus(); return; }
+    if (editingMsg?.id === m.id) { focusActiveEditor(); return; }
     if (editingMsg && !confirmDiscardEdit()) return;
     if (!editingMsg) {
-      stashRef.current = { draft, sender, replyTo, pending };
+      stashRef.current = { draft, speakerId, replyTo, pending };
     }
     setEditingMsg(m);
     setDraft(m.content);
-    setSender(m.sender);
+    setSpeakerId(m.speaker_id || m.speakerId || m.sender);
     setReplyTo(null);
     setPending([]);
     setAnnFor(null);
     setCommentFor(null);
-    requestAnimationFrame(() => composerRef.current?.focus());
+    requestAnimationFrame(() => focusActiveEditor());
   };
   const cancelEdit = (force = false) => {
     if (!force && !confirmDiscardEdit()) return;
@@ -302,7 +346,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
       toast(en ? 'A message cannot be empty.' : 'لا يمكن أن تكون الرسالة فارغة.');
       return;
     }
-    await api.updateMessage({ id: target.id, content: draft, sender });
+    await api.updateMessage({ id: target.id, content: draft, speakerId });
     setEditingMsg(null);
     restoreStash();
     await refresh();
@@ -329,15 +373,64 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
     }
   };
 
+  /** Commit: the draft becomes a permanent message in this branch/line. */
   const send = async () => {
     if (editingMsg) { await saveEdit(); return; }
     if ((!draft.trim() && pending.length === 0) || !branch) return;
-    await api.addMessage({ branchId: branch.id, sender, content: draft, attachments: pending, replyToId: replyTo?.id ?? null });
+    const who = activeSpeaker;
+    await api.addMessage({ branchId: branch.id, speakerId, content: draft, attachments: pending, replyToId: replyTo?.id ?? null });
     setDraft('');
     setPending([]);
     setReplyTo(null);
     await refresh();
-    requestAnimationFrame(() => { autosizeComposer(); endRef.current?.scrollIntoView({ behavior: 'smooth' }); });
+    toast(en ? `Committed as ${speakerDisplayName(who, en)}.` : `اعتُمدت الرسالة باسم ${speakerDisplayName(who, en)}.`);
+    requestAnimationFrame(() => {
+      if (focusMode) focusActiveEditor(false);
+      else { autosizeComposer(); endRef.current?.scrollIntoView({ behavior: 'smooth' }); }
+    });
+  };
+
+  /* ----- speakers: configure (create / rename / recolor / remove) ----- */
+  const addSpeaker = async () => {
+    const name = newSpeakerName.trim();
+    if (!name) return;
+    try {
+      const id = await api.createSpeaker({ name, color: newSpeakerColor });
+      setNewSpeakerName('');
+      setNewSpeakerColor(nextSpeakerColor(speakers));
+      await refresh();
+      setSpeakerId(id);
+      toast(en ? 'Speaker added.' : 'أُضيف المتحدث.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const saveSpeakerField = async (id: string, patch: { name?: string; nameAr?: string; color?: string }) => {
+    try { await api.updateSpeaker({ id, ...patch }); await refresh(); }
+    catch (e) { toast(e instanceof Error ? e.message : String(e)); }
+  };
+  const removeSpeaker = async (s: (typeof speakers)[number]) => {
+    if (!window.confirm(en ? `Remove speaker “${speakerDisplayName(s, en)}”?` : `حذف المتحدث «${speakerDisplayName(s, en)}»؟`)) return;
+    try {
+      await api.deleteSpeaker(s.id);
+      if (speakerId === s.id) setSpeakerId('me');
+      await refresh();
+    } catch (e) { toast(e instanceof Error ? e.message : String(e)); }
+  };
+
+  /** Insert a Markdown snippet at the Focus editor's caret. */
+  const runFocusTool = (key: string) => {
+    const el = focusEditorRef.current;
+    const s = el?.selectionStart ?? draft.length;
+    const e = el?.selectionEnd ?? s;
+    const r = applyFocusItem(draft, s, e, key);
+    setDraft(r.text);
+    requestAnimationFrame(() => {
+      const ta = focusEditorRef.current;
+      if (!ta) return;
+      ta.focus();
+      try { ta.setSelectionRange(r.caret, r.selEnd ?? r.caret); } catch { /* noop */ }
+    });
   };
 
   /* ----- comments ----- */
@@ -476,10 +569,63 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
     return a ? (en ? a.name : a.name_ar || a.name) : '';
   };
 
+  /* Speaker chips at the top of the editor: select who is speaking, and
+     configure voices (create up to five, rename, recolor, remove customs). */
+  const renderSpeakerPicker = () => (
+    <div className="speaker-picker">
+      <div className="speaker-chips" role="tablist" aria-label={en ? 'Speaker' : 'المتحدث'}>
+        {speakers.map(s => {
+          const on = s.id === speakerId;
+          return (
+            <button key={s.id} type="button" role="tab" aria-selected={on}
+              className={`speaker-chip${on ? ' active' : ''}`}
+              style={on ? { background: s.color, borderColor: s.color, color: '#fff' } : { borderColor: s.color }}
+              onClick={() => setSpeakerId(s.id)}
+              title={en ? `Write as ${speakerDisplayName(s, en)}` : `الكتابة باسم ${speakerDisplayName(s, en)}`}>
+              <span className="speaker-dot" style={{ background: on ? '#fff' : s.color }} />
+              {speakerDisplayName(s, en)}
+            </button>
+          );
+        })}
+        <button type="button" className="speaker-chip speaker-gear" aria-expanded={speakerManageOpen}
+          onClick={() => { setNewSpeakerColor(nextSpeakerColor(speakers)); setSpeakerManageOpen(v => !v); }}
+          title={en ? 'Configure speakers' : 'إعداد المتحدثين'}>⚙</button>
+      </div>
+      {speakerManageOpen && (
+        <div className="speaker-manage">
+          <div className="speaker-manage-title">{en ? `Speakers (${speakers.length}/${MAX_SPEAKERS})` : `المتحدثون (${speakers.length}/${MAX_SPEAKERS})`}</div>
+          {speakers.map(s => (
+            <div key={s.id} className="speaker-row">
+              <input type="color" defaultValue={s.color} aria-label={en ? 'Speaker color' : 'لون المتحدث'}
+                onBlur={e => { if (e.currentTarget.value !== s.color) void saveSpeakerField(s.id, { color: e.currentTarget.value }); }} />
+              <input className="input speaker-name-input" dir="auto" defaultValue={speakerDisplayName(s, en)}
+                aria-label={en ? 'Speaker name' : 'اسم المتحدث'}
+                onBlur={e => { const v = e.currentTarget.value.trim(); if (v && v !== speakerDisplayName(s, en)) void saveSpeakerField(s.id, { name: v, nameAr: v }); }} />
+              {isPrimarySpeaker(s)
+                ? <span className="speaker-primary-tag">{en ? 'primary' : 'أساسي'}</span>
+                : <button type="button" className="speaker-del" title={en ? 'Remove speaker' : 'حذف المتحدث'} onClick={() => void removeSpeaker(s)}>×</button>}
+            </div>
+          ))}
+          {speakers.length < MAX_SPEAKERS ? (
+            <div className="speaker-row speaker-new">
+              <input type="color" value={newSpeakerColor} onChange={e => setNewSpeakerColor(e.target.value)} aria-label={en ? 'New speaker color' : 'لون المتحدث الجديد'} />
+              <input className="input speaker-name-input" dir="auto" value={newSpeakerName} onChange={e => setNewSpeakerName(e.target.value)}
+                placeholder={en ? 'New speaker name…' : 'اسم متحدث جديد…'}
+                onKeyDown={e => { if (e.key === 'Enter') void addSpeaker(); }} />
+              <button type="button" className="btn small primary" disabled={!newSpeakerName.trim()} onClick={() => void addSpeaker()}>+ {en ? 'Add' : 'إضافة'}</button>
+            </div>
+          ) : (
+            <p className="speaker-manage-note">{en ? 'Five speakers is the maximum.' : 'الحد الأقصى خمسة متحدثين.'}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   if (!branch) return <div className="empty"><div className="big">{en ? 'No branches yet.' : 'لا توجد فروع بعد.'}</div></div>;
 
   return (
-    <div className={`workspace tab-${wsTab}`}>
+    <div className={`workspace tab-${wsTab} ${focusMode ? 'focus-mode' : ''}`}>
       <div className="ws-tabs" role="tablist" aria-label={en ? 'Workspace' : 'مساحة العمل'}>
         <button role="tab" aria-selected={wsTab === 'content'} className={wsTab === 'content' ? 'active' : ''} onClick={() => switchTab('content')}>
           {en ? 'Content' : 'المحتوى'}
@@ -487,7 +633,15 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
         <button role="tab" aria-selected={wsTab === 'branches'} className={wsTab === 'branches' ? 'active' : ''} onClick={() => switchTab('branches')}>
           {en ? 'Branches' : 'الفروع'} <span className="ws-tab-count">{conv.branches.length}</span>
         </button>
-        {editingMsg && <span className="ws-editing-note">✎ {en ? 'Editing a message in the composer below' : 'تعديل رسالة في المحرّر بالأسفل'}</span>}
+        <span className="ws-mode-toggle" role="tablist" aria-label={en ? 'Writing workspace' : 'مساحة الكتابة'}>
+          <button role="tab" aria-selected={focusMode} className={focusMode ? 'active' : ''} onClick={() => void setFocusMode(true)}>
+            ◎ {en ? 'Focus' : 'تركيز'}
+          </button>
+          <button role="tab" aria-selected={!focusMode} className={!focusMode ? 'active' : ''} onClick={() => void setFocusMode(false)}>
+            {en ? 'Conversation' : 'محادثة'}
+          </button>
+        </span>
+        {editingMsg && <span className="ws-editing-note">✎ {en ? 'Editing a message in the editor' : 'تعديل رسالة في المحرّر'}</span>}
       </div>
 
       <div className="ws-content-row">
@@ -574,6 +728,123 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
               )}
             </div>
 
+            {focusMode && (
+              <section className="focus-stage" ref={stageRef} aria-label={en ? 'Focus writing workspace' : 'مساحة كتابة التركيز'}>
+                {/* Physical LEFT column: the live rendered output. */}
+                <div className="focus-col focus-preview-col">
+                  <div className="focus-col-head">
+                    <span className="focus-col-title">{en ? 'Live output' : 'المخرجات المباشرة'}</span>
+                    <span className="focus-col-state">
+                      {editingMsg
+                        ? <>{en ? 'Editing existing message' : 'تعديل رسالة موجودة'}</>
+                        : (en ? 'New message' : 'رسالة جديدة')}
+                    </span>
+                  </div>
+                  <div className="focus-preview-scroll">
+                    <article className={`message focus-preview-card ${activeSpeaker?.id === 'myself' ? 'myself' : 'me'}`}
+                      style={{ background: speakerTint(activeSpeaker?.color, '2b'), borderInlineStart: `4px solid ${activeSpeaker?.color}` }}>
+                      <div className="msg-head">
+                        <span className="speaker-dot" style={{ background: activeSpeaker?.color }} />
+                        <span className="sender" style={{ color: activeSpeaker?.color }}>{speakerDisplayName(activeSpeaker, en)}</span>
+                        {editingMsg && <span className="focus-editing-badge">✎ {en ? 'being edited' : 'قيد التعديل'}</span>}
+                        {replyTo && <span className="focus-reply-note">↩&nbsp;{speakerDisplayName(speakerForMessage(replyTo, speakers), en)}</span>}
+                      </div>
+                      {draft.trim() || pending.length > 0 || (editingMsg?.attachments?.length || 0) > 0
+                        ? <MessageBody content={draft} en={en} />
+                        : (
+                          <div className="focus-preview-empty" dir="auto">
+                            {en ? 'Nothing to preview yet — start writing in the editor…' : 'لا شيء للمعاينة بعد — ابدأ الكتابة في المحرّر…'}
+                          </div>
+                        )}
+                      {pending.length > 0 && (
+                        <div className="att-row">
+                          {pending.map(p => (
+                            <span key={p.stored_name} className="att-card"><span className="att-ico">{p.kind === 'image' ? '🖼' : p.kind === 'pdf' ? '📕' : '📎'}</span><span className="att-name" dir="auto">{p.filename}</span></span>
+                          ))}
+                        </div>
+                      )}
+                      {editingMsg && (editingMsg.attachments || []).length > 0 && (
+                        <div className="att-row">
+                          {(editingMsg.attachments || []).map(a => (
+                            <span key={a.id} className="att-card"><span className="att-ico">{a.kind === 'pdf' ? '📕' : a.kind === 'image' ? '🖼' : '📎'}</span><span className="att-name" dir="auto">{a.filename}</span></span>
+                          ))}
+                        </div>
+                      )}
+                    </article>
+                    <p className="focus-preview-hint">{en ? 'Exactly as the committed message will read in the conversation.' : 'تمامًا كما ستُقرأ الرسالة بعد اعتمادها في المحادثة.'}</p>
+                  </div>
+                </div>
+
+                {/* Physical RIGHT column: the Preview Editor (writing area). */}
+                <div className="focus-col focus-editor-col" style={{ background: speakerTint(activeSpeaker?.color, '1c') }}>
+                  <div className="focus-col-head focus-editor-head">
+                    <span className="focus-col-title">{en ? 'Preview editor' : 'محرّر المعاينة'}</span>
+                    {renderSpeakerPicker()}
+                  </div>
+                  {editingMsg && (
+                    <div className="edit-bar" role="status">
+                      <span className="edit-bar-label">✎ {en ? 'Editing message' : 'تعديل رسالة'} <b>{speakerDisplayName(speakerForMessage(editingMsg, speakers), en)}</b></span>
+                      <span className="edit-bar-text" dir="auto">{excerpt(editingMsg.content, 80)}</span>
+                      <span className="edit-bar-actions">
+                        <button className="btn small primary" onClick={() => void saveEdit()} disabled={!draft.trim() && !(editingMsg.attachments?.length)}>{en ? 'Save changes' : 'حفظ التغييرات'}</button>
+                        <button className="btn small" onClick={() => cancelEdit()}>{en ? 'Cancel' : 'إلغاء'}</button>
+                      </span>
+                    </div>
+                  )}
+                  {replyTo && (
+                    <div className="reply-bar">
+                      <span className="reply-bar-label">{en ? 'Replying to' : 'الرد على'} <b>{speakerDisplayName(speakerForMessage(replyTo, speakers), en)}</b></span>
+                      <span className="reply-bar-text" dir="auto">{excerpt(replyTo.content, 110) || (replyTo.attachments?.length ? '📎' : '')}</span>
+                      <button onClick={() => setReplyTo(null)} title={en ? 'Cancel reply' : 'إلغاء الرد'}>×</button>
+                    </div>
+                  )}
+                  {pending.length > 0 && (
+                    <div className="pending-row">
+                      {pending.map(p => (
+                        <span key={p.stored_name} className="pending-chip">
+                          {p.kind === 'image' ? '🖼' : p.kind === 'pdf' ? '📕' : '📎'} <span dir="auto">{p.filename}</span> <small>{fmtSize(p.size_bytes)}</small>
+                          <button onClick={() => void discardPending(p)} title={en ? 'Remove attachment' : 'إزالة المرفق'}>×</button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="focus-toolbar" role="toolbar" aria-label={en ? 'Formatting' : 'التنسيق'}>
+                    {FOCUS_TOOLS.map(t => (
+                      <button key={t.key} type="button" className="focus-tool" title={en ? t.titleEn : t.titleAr}
+                        onMouseDown={e => e.preventDefault()} onClick={() => runFocusTool(t.key)}>{t.label}</button>
+                    ))}
+                  </div>
+                  <textarea
+                    ref={focusEditorRef}
+                    className="focus-textarea"
+                    dir="auto" value={draft} onChange={e => setDraft(e.target.value)}
+                    onKeyDown={e => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void send(); }
+                      else if (e.key === 'Escape' && editingMsg) { e.preventDefault(); cancelEdit(); }
+                    }}
+                    placeholder={editingMsg
+                      ? (en ? 'Edit the message — the live output updates on the left…' : 'عدّل الرسالة — تتحدّث المخرجات المباشرة على اليسار…')
+                      : (en ? `Write as ${speakerDisplayName(activeSpeaker, en)}… Markdown, $math$, code fences and tables are supported.` : `اكتب بصفتك ${speakerDisplayName(activeSpeaker, en)}… يدعم Markdown والرياضيات $…$ وكتل الكود والجداول.`)}
+                  />
+                  <div className="composer-row focus-editor-foot">
+                    <span style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <button className="btn small" disabled={!!editingMsg} title={editingMsg ? (en ? 'Attachments belong to new messages' : 'المرفقات للرسائل الجديدة') : undefined} onClick={() => void pickFiles()}>📎 {en ? 'Attach file' : 'إرفاق ملف'}</button>
+                      <span className="hint"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {editingMsg ? (en ? 'to save changes' : 'لحفظ التغييرات') : (en ? 'to commit' : 'للاعتماد')}{editingMsg && <> · <span className="kbd">Esc</span> {en ? 'cancel' : 'للإلغاء'}</>}</span>
+                    </span>
+                    {editingMsg ? (
+                      <button className="btn primary" onClick={() => void saveEdit()} disabled={!draft.trim() && !(editingMsg.attachments?.length)}>
+                        {en ? 'Save changes' : 'حفظ التغييرات'}
+                      </button>
+                    ) : (
+                      <button className="btn primary" onClick={() => void send()} disabled={!draft.trim() && pending.length === 0}>
+                        ✓ {en ? 'Commit message' : 'اعتماد الرسالة'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
             <div className="thread-head">
               <h2>{branch.title}</h2>
               <span className="kind">
@@ -601,9 +872,11 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                   </div>
                 )}
               <article id={`msg-${m.id}`} className={`message ${m.sender} ${m.isSpark || m.is_spark ? 'sparked' : ''} ${editingMsg?.id === m.id ? 'being-edited' : ''} ${flashId === m.id ? 'flash' : ''}`}
+                style={isPrimarySpeaker(speakerForMessage(m, speakers)) ? undefined : { background: speakerTint(speakerForMessage(m, speakers).color, '26'), borderInlineStart: `4px solid ${speakerForMessage(m, speakers).color}` }}
                 onContextMenu={e => openCtxMenu(e, m)}>
                 <div className="msg-head">
-                  <span className={`sender ${m.sender}`}>{m.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'}</span>
+                  <span className="speaker-dot" style={{ background: speakerForMessage(m, speakers).color }} />
+                  <span className={`sender ${m.sender}`} style={isPrimarySpeaker(speakerForMessage(m, speakers)) ? undefined : { color: speakerForMessage(m, speakers).color }}>{speakerDisplayName(speakerForMessage(m, speakers), en)}</span>
                   {(m.isSpark || m.is_spark) && <span className="spark-badge" title={en ? 'Spark — an important idea worth returning to' : 'شرارة — فكرة مهمة تستحق العودة إليها'}>✦ {en ? 'Spark' : 'شرارة'}</span>}
                   {(m.comments?.length || 0) > 0 && <span className="comment-count" title={en ? 'Comments' : 'تعليقات'}>💬 {m.comments!.length}</span>}
                   <span className="msg-time">{new Date(m.created_at).toLocaleString(en ? 'en-US' : 'ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
@@ -624,8 +897,12 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
 
                 {editingMsg?.id === m.id ? (
                   <div className="msg-live-preview">
-                    <div className="msg-live-preview-label">✎ {en ? 'Live preview — you are editing this message in the composer below' : 'معاينة مباشرة — أنت تعدّل هذه الرسالة في المحرّر بالأسفل'}</div>
-                    {draft.trim() || m.attachments?.length ? <MessageBody content={draft} en={en} /> : <div className="msg-body" style={{ color: 'var(--muted)' }}>{en ? '(empty)' : '(فارغ)'}</div>}
+                    <div className="msg-live-preview-label">✎ {focusMode
+                      ? (en ? 'You are editing this message in the Focus editor above — the live output is beside it.' : 'أنت تعدّل هذه الرسالة في محرّر التركيز بالأعلى — والمخرجات المباشرة بجانبه.')
+                      : (en ? 'Live preview — you are editing this message in the composer below' : 'معاينة مباشرة — أنت تعدّل هذه الرسالة في المحرّر بالأسفل')}</div>
+                    {focusMode
+                      ? <MessageBody content={m.content} en={en} />
+                      : (draft.trim() || m.attachments?.length ? <MessageBody content={draft} en={en} /> : <div className="msg-body" style={{ color: 'var(--muted)' }}>{en ? '(empty)' : '(فارغ)'}</div>)}
                     {(m.attachments || []).length > 0 && (
                       <div className="att-row">
                         {(m.attachments || []).map(a => (
@@ -641,7 +918,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                       return orig ? (
                         <button type="button" className="reply-quote" onClick={() => jumpToMessage(orig.id)}
                           title={en ? 'Go to the original message' : 'الانتقال إلى الرسالة الأصلية'}>
-                          <span className={`sender ${orig.sender}`}>{orig.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'}</span>
+                          <span className={`sender ${orig.sender}`} style={{ color: speakerForMessage(orig, speakers).color }}>{speakerDisplayName(speakerForMessage(orig, speakers), en)}</span>
                           <span className="reply-quote-text" dir="auto">{excerpt(orig.content, 120) || (orig.attachments?.length ? '📎' : '')}</span>
                         </button>
                       ) : null;
@@ -804,15 +1081,13 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
           </div>
         </div>
 
+        {!focusMode && (
         <div className="composer">
           <div className="composer-inner">
-            <div className="sender-toggle" role="tablist">
-              <button className={sender === 'me' ? 'on-me' : ''} onClick={() => setSender('me')}>{en ? 'Me — I write' : 'أنا — أكتب'}</button>
-              <button className={sender === 'myself' ? 'on-myself' : ''} onClick={() => setSender('myself')}>{en ? 'Myself — I respond' : 'ذاتي — أردّ'}</button>
-            </div>
+            {renderSpeakerPicker()}
             {editingMsg && (
               <div className="edit-bar" role="status">
-                <span className="edit-bar-label">✎ {en ? 'Editing message' : 'تعديل رسالة'} <b>{editingMsg.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'}</b></span>
+                <span className="edit-bar-label">✎ {en ? 'Editing message' : 'تعديل رسالة'} <b>{speakerDisplayName(speakerForMessage(editingMsg, speakers), en)}</b></span>
                 <span className="edit-bar-text" dir="auto">{excerpt(editingMsg.content, 80)}</span>
                 <span className="edit-bar-actions">
                   <button className="btn small primary" onClick={() => void saveEdit()} disabled={!draft.trim() && !(editingMsg.attachments?.length)}>{en ? 'Save changes' : 'حفظ التغييرات'}</button>
@@ -822,7 +1097,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
             )}
             {replyTo && (
               <div className="reply-bar">
-                <span className="reply-bar-label">{en ? 'Replying to' : 'الرد على'} <b>{replyTo.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'}</b></span>
+                <span className="reply-bar-label">{en ? 'Replying to' : 'الرد على'} <b>{speakerDisplayName(speakerForMessage(replyTo, speakers), en)}</b></span>
                 <span className="reply-bar-text" dir="auto">{excerpt(replyTo.content, 110) || (replyTo.attachments?.length ? '📎' : '')}</span>
                 <button onClick={() => setReplyTo(null)} title={en ? 'Cancel reply' : 'إلغاء الرد'}>×</button>
               </div>
@@ -847,14 +1122,12 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
               }}
               placeholder={editingMsg
                 ? (en ? 'Edit the message… the preview updates above its place in the conversation.' : 'عدّل الرسالة… تتحدّث المعاينة في مكانها من المحادثة.')
-                : sender === 'me'
-                ? (en ? 'Write a thought… Markdown and code fences are supported.' : 'اكتب فكرة… يدعم Markdown وكتل الكود.')
-                : (en ? 'Respond to yourself from another perspective…' : 'ردّ على نفسك من منظور آخر…')}
+                : (en ? `Write as ${speakerDisplayName(activeSpeaker, en)}… Markdown, $math$ and code fences are supported.` : `اكتب بصفتك ${speakerDisplayName(activeSpeaker, en)}… يدعم Markdown والرياضيات وكتل الكود.`)}
             />
             <div className="composer-row">
               <span style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
                 <button className="btn small" disabled={!!editingMsg} title={editingMsg ? (en ? 'Attachments belong to new messages' : 'المرفقات للرسائل الجديدة') : undefined} onClick={() => void pickFiles()}>📎 {en ? 'Attach file' : 'إرفاق ملف'}</button>
-                <span className="hint"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {editingMsg ? (en ? 'to save changes' : 'لحفظ التغييرات') : (en ? 'to save · saved automatically' : 'للحفظ · يُحفظ تلقائيًا')}{editingMsg && <> · <span className="kbd">Esc</span> {en ? 'cancel' : 'للإلغاء'}</>}</span>
+                <span className="hint"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {editingMsg ? (en ? 'to save changes' : 'لحفظ التغييرات') : (en ? 'to commit' : 'للاعتماد')}{editingMsg && <> · <span className="kbd">Esc</span> {en ? 'cancel' : 'للإلغاء'}</>}</span>
               </span>
               {editingMsg ? (
                 <button className="btn primary" onClick={() => void saveEdit()} disabled={!draft.trim() && !(editingMsg.attachments?.length)}>
@@ -862,12 +1135,13 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                 </button>
               ) : (
                 <button className="btn primary" onClick={() => void send()} disabled={!draft.trim() && pending.length === 0}>
-                  {en ? 'Add message' : 'إضافة الرسالة'}
+                  ✓ {en ? 'Commit message' : 'اعتماد الرسالة'}
                 </button>
               )}
             </div>
           </div>
         </div>
+        )}
       </div>
       </div>{/* /ws-content-row */}
 
@@ -908,7 +1182,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
             const m = ctxMenu.m; setCtxMenu(null);
             if (editingMsg) { if (!confirmDiscardEdit()) return; cancelEdit(true); }
             setReplyTo(m);
-            requestAnimationFrame(() => composerRef.current?.focus());
+            requestAnimationFrame(() => focusActiveEditor());
           }}>
             <span className="ctx-ico">↩</span><span>{en ? 'Reply' : 'ردّ'}</span>
           </button>

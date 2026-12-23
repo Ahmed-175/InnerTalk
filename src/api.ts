@@ -18,8 +18,13 @@ export interface Chapter {
   id: string; conversation_id: string; branch_id: string; start_message_id: string;
   title: string; created_at: string; updated_at?: string;
 }
+export interface Speaker {
+  id: string; name: string; name_ar?: string | null; color: string;
+  is_primary?: number; isPrimary?: boolean; sort_order?: number; created_at?: string;
+}
 export interface Message {
   id: string; branch_id: string; sender: 'me' | 'myself'; content: string;
+  speaker_id?: string | null; speakerId?: string | null;
   position: number; created_at: string; updated_at: string; annotationIds: string[];
   attachments?: Attachment[];
   reply_to_id?: string | null;
@@ -42,6 +47,7 @@ export interface AnalysisResult {
 }
 export interface Bootstrap {
   topics: Topic[]; annotations: Annotation[]; conversations: Conversation[];
+  speakers?: Speaker[];
   journalEntries: { date: string; conversation_id: string }[];
   analysis: AnalysisResult[]; settings: Record<string, string>;
   attachments?: Attachment[];
@@ -80,11 +86,14 @@ export const api = {
     invoke<string>('createBranch', a),
   renameBranch: (id: string, title: string) => invoke<string>('renameBranch', { id, title }),
   deleteBranch: (id: string) => invoke<string>('deleteBranch', { id }),
-  addMessage: (a: { branchId: string; sender: 'me' | 'myself'; content: string; attachments?: PendingAttachment[]; replyToId?: string | null }) => invoke<string>('addMessage', a),
+  addMessage: (a: { branchId: string; sender?: 'me' | 'myself'; speakerId?: string | null; content: string; attachments?: PendingAttachment[]; replyToId?: string | null }) => invoke<string>('addMessage', a),
+  createSpeaker: (a: { name: string; nameAr?: string | null; color?: string }) => invoke<string>('createSpeaker', a),
+  updateSpeaker: (a: { id: string; name?: string; nameAr?: string | null; color?: string }) => invoke<string>('updateSpeaker', a),
+  deleteSpeaker: (id: string) => invoke<string>('deleteSpeaker', { id }),
   pickAttachments: () => invoke<PendingAttachment[]>('pickAttachments'),
   discardAttachment: (stored_name: string) => invoke<boolean>('discardAttachment', { stored_name }),
   openAttachment: (stored_name: string) => invoke<string>('openAttachment', { stored_name }),
-  updateMessage: (a: { id: string; content?: string; sender?: 'me' | 'myself' }) => invoke<string>('updateMessage', a),
+  updateMessage: (a: { id: string; content?: string; sender?: 'me' | 'myself'; speakerId?: string | null }) => invoke<string>('updateMessage', a),
   deleteMessage: (id: string) => invoke<string>('deleteMessage', { id }),
   moveMessage: (id: string, direction: 'up' | 'down') => invoke<string>('moveMessage', { id, direction }),
   toggleSpark: (messageId: string) => invoke<boolean>('toggleSpark', { messageId }),

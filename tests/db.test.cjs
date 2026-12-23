@@ -626,4 +626,89 @@ test('clearAll wipes user data but reseeds defaults', async () => {
   assert.equal(b.conversations.length, 0);
   assert.ok(b.annotations.length >= 16);
   assert.ok(b.topics.length >= 1);
+  assert.equal(b.speakers.length, 2, 'the two primary speakers are reseeded');
+});
+
+/* ---------------- Focus Mode: speakers & commit/edit ---------------- */
+
+test('two primary speakers seeded; up to five total, with identity and color preserved', async () => {
+  const db = await freshDb();
+  const b = boot(db);
+  assert.equal(b.speakers.length, 2);
+  assert.deepEqual(b.speakers.map(s => s.id), ['me', 'myself']);
+  assert.equal(b.speakers[0].name, 'Me');
+  assert.equal(b.speakers[1].name, 'Myself');
+  const s3 = db.createSpeaker({ name: 'Critic', color: '#7ba0c4' });
+  const s4 = db.createSpeaker({ name: 'Future', color: '#b4658a' });
+  const s5 = db.createSpeaker({ name: 'Witness', color: '#4f7a7d' });
+  assert.throws(() => db.createSpeaker({ name: 'Sixth' }), /خمسة/);
+  db.updateSpeaker({ id: 'me', name: 'Me' });
+  assert.throws(() => db.deleteSpeaker({ id: 'me' }), /أساسيين/);
+  // Primaries keep their identity; custom colors/names persist across reopen.
+  db.updateSpeaker({ id: s3, name: 'Inner Critic', color: '#123456' });
+  const db2 = new InnerTalkDB(db.filePath);
+  await db2.init();
+  const sp = boot(db2).speakers;
+  assert.equal(sp.length, 5);
+  assert.equal(sp[0].name, 'Me');
+  assert.equal(sp[1].name, 'Myself');
+  assert.equal(sp.find(s => s.id === s3).name, 'Inner Critic');
+  assert.equal(sp.find(s => s.id === s3).color, '#123456');
+  assert.equal(sp.find(s => s.id === s4).color, '#b4658a');
+  assert.equal(sp.find(s => s.id === s5).color, '#4f7a7d');
+  assert.throws(() => db2.deleteSpeaker({ id: 'me' }), /أساسيين/);
+});
+
+test('Commit associates the selected speaker and preserves Markdown; Edit updates in place', async () => {
+  const db = await freshDb();
+  const id = db.createConversation({ title: 'Focus commit' });
+  const main = mainOf(conv(db, id));
+  const critic = db.createSpeaker({ name: 'Critic', color: '#7ba0c4' });
+  const content = '# فكرة\n\nالمعادلة $$x^2 + 1 = 0$$\n\n```js\nconst a = 1;\n```\n\n| أ | ب |\n| --- | --- |\n| 1 | 2 |';
+  const mid = db.addMessage({ branchId: main.id, speakerId: critic, content });
+  const reply = db.addMessage({ branchId: main.id, speakerId: 'myself', content: 'ردّ على النقد', replyToId: mid });
+  db.toggleSpark({ messageId: mid });
+  db.createComment({ messageId: mid, content: 'ملاحظة مستقلة' });
+  const br = db.createBranch({ conversationId: id, originMessageId: mid, title: 'تفرّع' });
+  db.addMessage({ branchId: br, speakerId: 'me', content: 'داخل الفرع' });
+
+  // Editing the committed message must keep its id, position, branch, speaker,
+  // reply, spark, comments and branches intact.
+  db.updateMessage({ id: mid, content: content + '\n\nتحديث', speakerId: critic });
+  const after = conv(db, id);
+  const m = mainOf(after).messages.find(x => x.id === mid);
+  assert.equal(m.content, content + '\n\nتحديث', 'formatting preserved');
+  assert.equal(m.speaker_id, critic, 'speaker preserved');
+  assert.equal(m.sender, 'me', 'legacy sender stays compatible');
+  assert.equal(m.position, 1);
+  assert.equal(after.branches.length, 2, 'branch relationships preserved');
+  assert.equal(after.branches.find(x => x.id === br).origin_message_id, mid);
+  assert.equal(m.isSpark, true);
+  assert.equal(m.comments.length, 1);
+  assert.equal(after.branches.find(x => x.id === main.id).messages.find(x => x.id === reply).reply_to_id, mid);
+  assert.ok(!mainOf(after).messages.some(x => x.content === 'داخل الفرع'), 'branch isolation intact');
+});
+
+test('export/import and old databases carry speakers and speakerId', async () => {
+  const db = await freshDb();
+  const id = db.createConversation({ title: 'تصدير المتحدثين' });
+  const main = mainOf(conv(db, id));
+  const s = db.createSpeaker({ name: 'Observer', color: '#4f7a7d' });
+  db.addMessage({ branchId: main.id, speakerId: s, content: 'ملاحظة' });
+  const exported = db.exportAll();
+  assert.equal(exported.speakers.length, 3);
+
+  const db2 = await freshDb();
+  db2.importAll(exported);
+  const b2 = boot(db2);
+  assert.equal(b2.speakers.length, 3);
+  assert.equal(b2.conversations[0].branches[0].messages[0].speakerId, s);
+
+  // Old export without speakers or speaker_id imports with primaries + sender fallback.
+  const legacy = { ...exported, speakers: undefined, messages: exported.messages.map(m => ({ ...m, speaker_id: undefined })) };
+  const db3 = await freshDb();
+  db3.importAll(legacy);
+  const b3 = boot(db3);
+  assert.equal(b3.speakers.length, 2);
+  assert.equal(b3.conversations[0].branches[0].messages[0].speakerId, 'me');
 });

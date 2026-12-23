@@ -30,6 +30,17 @@ const DEFAULT_ANNOTATIONS = [
   { key: 'to-explore',  name: 'To Explore',  nameAr: 'للاستكشاف', color: '#4f7a7d', icon: 'chess/explore.svg', desc: 'موضوع يستحق البحث والتعمق فيه لاحقًا' },
 ];
 
+/** Speakers: the two primary voices plus up to three custom ones (5 total).
+ *  The primary ids match the legacy `messages.sender` values ('me'/'myself')
+ *  so old rows keep working; custom speakers live in `messages.speaker_id`
+ *  while `sender` stays a derived legacy classification for alignment. */
+const MAX_SPEAKERS = 5;
+const DEFAULT_SPEAKERS = [
+  { id: 'me', name: 'Me', nameAr: 'أنا', color: '#66704c', sortOrder: 0 },
+  { id: 'myself', name: 'Myself', nameAr: 'ذاتي', color: '#97744a', sortOrder: 1 },
+];
+const SPEAKER_COLORS = ['#66704c', '#97744a', '#7ba0c4', '#b4658a', '#4f7a7d'];
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS topics (
@@ -48,10 +59,15 @@ CREATE TABLE IF NOT EXISTS branches (
   title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'branch', preset TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS speakers (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, name_ar TEXT, color TEXT NOT NULL DEFAULT '#66704c',
+  is_primary INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
   branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
   sender TEXT NOT NULL CHECK (sender IN ('me','myself')),
+  speaker_id TEXT REFERENCES speakers(id) ON DELETE SET NULL,
   content TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
   reply_to_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
   is_spark INTEGER NOT NULL DEFAULT 0,
@@ -144,6 +160,10 @@ class InnerTalkDB {
     if (!cols.includes('is_spark')) {
       this.run('ALTER TABLE messages ADD COLUMN is_spark INTEGER NOT NULL DEFAULT 0');
     }
+    // Migration for databases created before custom speakers existed.
+    if (!cols.includes('speaker_id')) {
+      this.run('ALTER TABLE messages ADD COLUMN speaker_id TEXT REFERENCES speakers(id) ON DELETE SET NULL');
+    }
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_messages_spark ON messages(is_spark);');
     this.seedDefaults();
     this.persist();
@@ -197,6 +217,11 @@ class InnerTalkDB {
         if (!existing.description && a.desc) this.run('UPDATE annotations SET description=? WHERE id=?', [a.desc, id]);
       }
     }
+    // Idempotent: seed the two primary speakers when missing.
+    for (const s of DEFAULT_SPEAKERS) {
+      this.run('INSERT OR IGNORE INTO speakers(id,name,name_ar,color,is_primary,sort_order,created_at) VALUES(?,?,?,?,1,?,?)',
+        [s.id, s.name, s.nameAr, s.color, s.sortOrder, t]);
+    }
     const defaultTopics = ['فلسفة', 'تطوير الذات', 'الجامعة', 'العلاقات', 'علم النفس', 'خطط مستقبلية', 'أفكار عابرة'];
     const tc = this.one('SELECT COUNT(*) AS c FROM topics').c;
     if (tc === 0) {
@@ -232,6 +257,7 @@ class InnerTalkDB {
     }
     const msgMap = new Map(messages.map(m => [m.id, {
       ...m,
+      speakerId: m.speaker_id || null,
       isSpark: !!m.is_spark,
       annotationIds: byMessage.get(m.id) || [],
       attachments: attByMessage.get(m.id) || [],
@@ -261,6 +287,7 @@ class InnerTalkDB {
     for (const s of this.q('SELECT * FROM settings')) settings[s.key] = s.value;
     return {
       topics, annotations, conversations: convs, settings,
+      speakers: this.q('SELECT * FROM speakers ORDER BY sort_order, created_at').map(s => ({ ...s, isPrimary: !!s.is_primary })),
       journalEntries: this.q('SELECT * FROM journal_entries ORDER BY date DESC'),
       analysis: this.q('SELECT * FROM analysis_results ORDER BY created_at DESC'),
       attachments: this.q('SELECT * FROM attachments ORDER BY created_at'),
@@ -352,8 +379,53 @@ class InnerTalkDB {
     this.persist(); return id;
   }
 
+  /* ---------------- speakers (up to five voices) ---------------- */
+  resolveSpeaker(speakerId, sender) {
+    if (speakerId) {
+      const s = this.one('SELECT * FROM speakers WHERE id=?', [speakerId]);
+      if (!s) throw new Error('المتحدث غير موجود');
+      return s;
+    }
+    const key = sender === 'myself' ? 'myself' : 'me';
+    return this.one('SELECT * FROM speakers WHERE id=?', [key]);
+  }
+  legacySenderFor(speaker) { return speaker && speaker.id === 'myself' ? 'myself' : 'me'; }
+
+  createSpeaker({ name, nameAr = null, color = null }) {
+    const cleaned = String(name || '').trim();
+    if (!cleaned) throw new Error('أعطِ المتحدث اسمًا أولًا');
+    const count = this.one('SELECT COUNT(*) AS c FROM speakers').c;
+    if (count >= MAX_SPEAKERS) throw new Error('لا يمكن إضافة أكثر من خمسة متحدثين');
+    const maxOrder = this.one('SELECT COALESCE(MAX(sort_order),-1) AS m FROM speakers').m;
+    const hex = /^#[0-9a-f]{6}$/i.test(String(color || '')) ? color : SPEAKER_COLORS[count % SPEAKER_COLORS.length];
+    const id = uid();
+    this.run('INSERT INTO speakers(id,name,name_ar,color,is_primary,sort_order,created_at) VALUES(?,?,?,?,0,?,?)',
+      [id, cleaned, nameAr && String(nameAr).trim() ? String(nameAr).trim() : cleaned, hex, maxOrder + 1, now()]);
+    this.persist(); return id;
+  }
+
+  updateSpeaker({ id, name, nameAr, color }) {
+    const s = this.one('SELECT * FROM speakers WHERE id=?', [id]);
+    if (!s) throw new Error('المتحدث غير موجود');
+    this.run('UPDATE speakers SET name=?, name_ar=?, color=? WHERE id=?',
+      [name !== undefined && String(name).trim() ? String(name).trim() : s.name,
+       nameAr !== undefined ? (String(nameAr).trim() || null) : s.name_ar,
+       color && /^#[0-9a-f]{6}$/i.test(color) ? color : s.color, id]);
+    this.persist(); return id;
+  }
+
+  deleteSpeaker({ id }) {
+    const s = this.one('SELECT * FROM speakers WHERE id=?', [id]);
+    if (!s) throw new Error('المتحدث غير موجود');
+    if (s.is_primary) throw new Error('لا يمكن حذف المتحدثين الأساسيين');
+    const used = this.one('SELECT COUNT(*) AS c FROM messages WHERE speaker_id=?', [id]).c;
+    if (used > 0) throw new Error('هذا المتحدث مستخدم في رسائل قائمة ولا يمكن حذفه');
+    this.run('DELETE FROM speakers WHERE id=?', [id]);
+    this.persist(); return id;
+  }
+
   /* ---------------- messages ---------------- */
-  addMessage({ branchId, sender, content, attachments = [], replyToId = null }) {
+  addMessage({ branchId, sender, speakerId = null, content, attachments = [], replyToId = null }) {
     const b = this.one('SELECT * FROM branches WHERE id=?', [branchId]);
     if (!b) throw new Error('الفرع غير موجود');
     // A reply is a contextual reference inside the SAME branch — unlike a
@@ -369,9 +441,10 @@ class InnerTalkDB {
     const atts = Array.isArray(attachments) ? attachments : [];
     if (!text && atts.length === 0) throw new Error('الرسالة فارغة');
     const max = this.one('SELECT COALESCE(MAX(position),0) AS m FROM messages WHERE branch_id=?', [branchId]).m;
+    const speaker = this.resolveSpeaker(speakerId, sender);
     const id = uid(), t = now();
-    this.run('INSERT INTO messages(id,branch_id,sender,content,position,reply_to_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
-      [id, branchId, sender === 'myself' ? 'myself' : 'me', text, max + 1, replyId, t, t]);
+    this.run('INSERT INTO messages(id,branch_id,sender,speaker_id,content,position,reply_to_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',
+      [id, branchId, this.legacySenderFor(speaker), speaker ? speaker.id : null, text, max + 1, replyId, t, t]);
     for (const a of atts) {
       // Binary content lives in userData/attachments (managed by main process);
       // the DB stores only a safe stored_name reference.
@@ -384,11 +457,23 @@ class InnerTalkDB {
     this.persist(); return id;
   }
 
-  updateMessage({ id, content, sender }) {
+  updateMessage({ id, content, sender, speakerId }) {
     const m = this.one('SELECT * FROM messages WHERE id=?', [id]);
     if (!m) throw new Error('الرسالة غير موجودة');
-    this.run('UPDATE messages SET content=?, sender=?, updated_at=? WHERE id=?',
-      [content ?? m.content, sender ?? m.sender, now(), id]);
+    // Only content/speaker change here — id, branch, position, reply link,
+    // annotations, Spark and comments are untouched by construction.
+    let nextSender = m.sender, nextSpeakerId = m.speaker_id || null;
+    if (speakerId !== undefined && speakerId !== null) {
+      const speaker = this.resolveSpeaker(speakerId, sender);
+      nextSpeakerId = speaker ? speaker.id : null;
+      nextSender = this.legacySenderFor(speaker);
+    } else if (sender !== undefined) {
+      const speaker = this.resolveSpeaker(null, sender);
+      nextSpeakerId = speaker ? speaker.id : null;
+      nextSender = this.legacySenderFor(speaker);
+    }
+    this.run('UPDATE messages SET content=?, sender=?, speaker_id=?, updated_at=? WHERE id=?',
+      [content ?? m.content, nextSender, nextSpeakerId, now(), id]);
     this.persist(); return id;
   }
 
@@ -567,6 +652,7 @@ class InnerTalkDB {
       conversations: this.q('SELECT * FROM conversations'),
       branches: this.q('SELECT * FROM branches'),
       messages: this.q('SELECT * FROM messages ORDER BY branch_id, position'),
+      speakers: this.q('SELECT * FROM speakers ORDER BY sort_order, created_at'),
       annotations: this.q('SELECT * FROM annotations'),
       messageAnnotations: this.q('SELECT * FROM message_annotations'),
       analysisResults: this.q('SELECT * FROM analysis_results'),
@@ -580,7 +666,7 @@ class InnerTalkDB {
   importAll(data) {
     if (!data || data.app !== 'InnerTalk') throw new Error('ملف نسخة احتياطية غير صالح');
     this.db.exec('PRAGMA foreign_keys=OFF;');
-    for (const t of ['chapters','message_comments','attachments','message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
+    for (const t of ['chapters','message_comments','attachments','message_annotations','analysis_results','messages','speakers','branches','journal_entries','conversations','topics','annotations','settings']) {
       this.run(`DELETE FROM ${t}`);
     }
     const ins = (table, cols, rows) => {
@@ -600,7 +686,19 @@ class InnerTalkDB {
     ins('annotations', ['id','name','name_ar','color','icon','description','is_default','created_at'], data.annotations);
     ins('conversations', ['id','title','topic_id','is_journal','journal_date','created_at','updated_at'], data.conversations);
     ins('branches', ['id','conversation_id','parent_branch_id','origin_message_id','title','kind','preset','created_at'], data.branches);
-    ins('messages', ['id','branch_id','sender','content','position','reply_to_id','is_spark','created_at','updated_at'], data.messages);
+    // Speakers come before messages; v1/v2 backups have none, so the two
+    // primaries are seeded with defaults (seedDefaults also re-adds them).
+    ins('speakers', ['id','name','name_ar','color','is_primary','sort_order','created_at'],
+      (data.speakers && data.speakers.length ? data.speakers : DEFAULT_SPEAKERS.map(s => ({
+        id: s.id, name: s.name, name_ar: s.nameAr, color: s.color, is_primary: 1, sort_order: s.sortOrder, created_at: now(),
+      }))).map(s => ({
+        ...s,
+        is_primary: s.is_primary ?? (s.id === 'me' || s.id === 'myself' ? 1 : 0),
+        sort_order: s.sort_order ?? 0,
+        created_at: s.created_at || now(),
+      })));
+    ins('messages', ['id','branch_id','sender','speaker_id','content','position','reply_to_id','is_spark','created_at','updated_at'],
+      (data.messages || []).map(m => ({ ...m, speaker_id: m.speaker_id ?? m.speakerId ?? (m.sender === 'myself' ? 'myself' : 'me') })));
     ins('chapters', ['id','conversation_id','branch_id','start_message_id','title','created_at','updated_at'],
       (data.chapters || []).map(ch => ({
         ...ch,
@@ -623,7 +721,7 @@ class InnerTalkDB {
 
   clearAll() {
     this.db.exec('PRAGMA foreign_keys=OFF;');
-    for (const t of ['chapters','message_comments','attachments','message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
+    for (const t of ['chapters','message_comments','attachments','message_annotations','analysis_results','messages','speakers','branches','journal_entries','conversations','topics','annotations','settings']) {
       this.run(`DELETE FROM ${t}`);
     }
     this.db.exec('PRAGMA foreign_keys=ON;');
@@ -639,6 +737,7 @@ const METHODS = [
   'getBootstrap','createConversation','updateConversation','deleteConversation','getOrCreateJournal',
   'createTopic','updateTopic','deleteTopic','createBranch','renameBranch','deleteBranch',
   'addMessage','updateMessage','deleteMessage','moveMessage','toggleSpark',
+  'createSpeaker','updateSpeaker','deleteSpeaker',
   'createComment','updateComment','deleteComment',
   'createChapter','renameChapter','deleteChapter',
   'createAnnotation','updateAnnotation',
@@ -646,4 +745,4 @@ const METHODS = [
   'search','exportAll','importAll','clearAll',
 ];
 
-module.exports = { InnerTalkDB, METHODS, DEFAULT_ANNOTATIONS, SCHEMA };
+module.exports = { InnerTalkDB, METHODS, DEFAULT_ANNOTATIONS, SCHEMA, MAX_SPEAKERS, DEFAULT_SPEAKERS };

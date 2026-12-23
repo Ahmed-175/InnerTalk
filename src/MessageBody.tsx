@@ -14,7 +14,9 @@ import css from 'highlight.js/lib/languages/css';
 import json from 'highlight.js/lib/languages/json';
 import bash from 'highlight.js/lib/languages/bash';
 import DOMPurify from 'dompurify';
+import katex from 'katex';
 import 'highlight.js/styles/github-dark.css';
+import 'katex/dist/katex.min.css';
 
 const LANGS: Record<string, (hljs: typeof import('highlight.js/lib/core').default) => unknown> = {
   javascript, typescript, python, go, java, c, cpp, sql, xml, css, json, bash,
@@ -62,12 +64,50 @@ function setupMarked() {
 }
 setupMarked();
 
+/**
+ * Extract LaTeX math ($…$, $$…$$, \(…\), \[…\]) before Markdown parsing so
+ * `*`, `_`, `<` inside equations are never mangled, then swap the rendered
+ * KaTeX HTML back in after sanitizing. Fenced code blocks are left alone.
+ * The stored Markdown keeps the original LaTeX source untouched.
+ */
+function renderWithMath(content: string): string {
+  const maths: { tex: string; display: boolean }[] = [];
+  const stash = (tex: string, display: boolean) => {
+    maths.push({ tex, display });
+    return `INNERTALKMATH${maths.length - 1}`;
+  };
+  const protect = (seg: string) => seg
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_m, tex) => stash(tex, true))
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_m, tex) => stash(tex, false))
+    .replace(/\$\$([\s\S]*?)\$\$/g, (_m, tex) => stash(tex, true))
+    .replace(/(?<!\\)\$([^$\n]+?)\$(?!\d)/g, (m, tex) => {
+      const t = String(tex);
+      if (!t.trim() || t.startsWith(' ') || t.endsWith(' ')) return m;
+      return stash(t, false);
+    });
+  const parts = (content || '').split(/(```[\s\S]*?```)/g);
+  const guarded = parts.map(p => (p.startsWith('```') ? p : protect(p))).join('');
+
+  const raw = marked.parse(guarded, { async: false }) as string;
+  let html = DOMPurify.sanitize(raw, { ADD_TAGS: ['input'], ADD_ATTR: ['type', 'checked', 'disabled'] });
+  maths.forEach((mth, i) => {
+    let rendered: string;
+    try {
+      rendered = katex.renderToString(mth.tex.trim(), { displayMode: mth.display, throwOnError: true });
+    } catch {
+      rendered = `<span class="math-error" dir="ltr">${mth.display ? '$$' : '$'}${escapeHtml(mth.tex)}${mth.display ? '$$' : '$'}</span>`;
+    }
+    const wrapped = mth.display
+      ? `<div class="math-display" dir="ltr">${rendered}</div>`
+      : `<span class="math-inline" dir="ltr">${rendered}</span>`;
+    html = html.split(`INNERTALKMATH${i}`).join(wrapped);
+  });
+  return html;
+}
+
 export default function MessageBody({ content, en }: { content: string; en: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const html = useMemo(() => {
-    const raw = marked.parse(content || '', { async: false }) as string;
-    return DOMPurify.sanitize(raw);
-  }, [content]);
+  const html = useMemo(() => renderWithMath(content || ''), [content]);
 
   useEffect(() => {
     const root = ref.current;
