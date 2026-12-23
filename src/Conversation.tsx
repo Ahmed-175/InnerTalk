@@ -75,12 +75,14 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const [customTitle, setCustomTitle] = useState('');
   const [wsTab, setWsTab] = useState<'content' | 'branches'>('content');
   const wsScrollRef = useRef<HTMLDivElement>(null);
+  const focusStreamRef = useRef<HTMLDivElement>(null);
   const savedScroll = useRef(0);
   const switchTab = (t: 'content' | 'branches') => {
     if (t === wsTab) return;
-    if (t === 'branches' && wsScrollRef.current) savedScroll.current = wsScrollRef.current.scrollTop;
+    const scroller = focusMode ? focusStreamRef.current : wsScrollRef.current;
+    if (t === 'branches' && scroller) savedScroll.current = scroller.scrollTop;
     setWsTab(t);
-    if (t === 'content') requestAnimationFrame(() => { if (wsScrollRef.current) wsScrollRef.current.scrollTop = savedScroll.current; });
+    if (t === 'content') requestAnimationFrame(() => { if (scroller) scroller.scrollTop = savedScroll.current; });
   };
   const [annFor, setAnnFor] = useState<string | null>(null);
   const [annPos, setAnnPos] = useState<AnnMenuPosition | null>(null);
@@ -91,7 +93,6 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const stashRef = useRef<{ draft: string; speakerId: string; replyTo: Message | null; pending: PendingAttachment[] } | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const focusEditorRef = useRef<HTMLTextAreaElement>(null);
-  const stageRef = useRef<HTMLElement>(null);
   function focusActiveEditor(atEnd = true) {
     const el = (focusMode ? focusEditorRef.current : composerRef.current) || focusEditorRef.current || composerRef.current;
     if (!el) return;
@@ -107,7 +108,8 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   useLayoutEffect(() => {
     if (!editingMsg) return;
     if (focusMode) {
-      stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const target = document.getElementById(`msg-${editingMsg.id}`);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       focusActiveEditor();
     } else {
       autosizeComposer();
@@ -115,6 +117,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingMsg?.id, focusMode]);
+
   // Comments on individual messages (independent of the message text itself).
   const [commentFor, setCommentFor] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
@@ -136,6 +139,19 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   const endRef = useRef<HTMLDivElement>(null);
   const annPopRef = useRef<HTMLDivElement>(null);
 
+  // Keep the live output bubble at the bottom of the conversation visible
+  // while writing — follow when you start typing or are already near the end,
+  // but never fight the reader when they scroll back to read earlier messages.
+  const prevDraftRef = useRef('');
+  useEffect(() => {
+    if (!focusMode || editingMsg) return;
+    const el = focusStreamRef.current;
+    if (!el) return;
+    const startedTyping = !prevDraftRef.current && draft.length > 0;
+    prevDraftRef.current = draft;
+    if (startedTyping || el.scrollHeight - el.scrollTop - el.clientHeight < 190) el.scrollTop = el.scrollHeight;
+  }, [draft, pending.length, replyTo?.id, focusMode, editingMsg]);
+
   // Annotation menu positioning: anchored below/above its message card,
   // clamped inside the scroll area, repositioned on scroll/resize so the
   // original message always stays visible.
@@ -143,7 +159,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
     const el = document.getElementById(`msg-${mid}`);
     if (!el) return null;
     const r = el.getBoundingClientRect();
-    const scroller = el.closest('.ws-scroll') as HTMLElement | null;
+    const scroller = el.closest('.ws-scroll, .focus-stream') as HTMLElement | null;
     const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight;
     const p = computeAnnotationMenuPosition(
       { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
@@ -527,7 +543,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
 
   // Outline: recompute the active chapter from the scroll position.
   const computeActiveChapter = () => {
-    const scroller = wsScrollRef.current;
+    const scroller = focusMode ? focusStreamRef.current : wsScrollRef.current;
     if (!scroller || !branch || branchChapters.length === 0) { setActiveChapter(-1); return; }
     const top = scroller.getBoundingClientRect().top;
     let firstVisible = branch.messages.length - 1;
@@ -622,6 +638,322 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
     </div>
   );
 
+  /* Shared conversation header (title, topic, breadcrumbs, branch tabs). */
+  const renderWorkspaceHead = () => (
+    <div className="ws-head">
+      <div className="eyebrow">{conv.is_journal || conv.isJournal ? (en ? 'JOURNAL · اليوميات' : 'اليوميات') : en ? 'CONVERSATION' : 'محادثة'}</div>
+      <textarea
+        className="ws-title" dir="auto" rows={1} value={title}
+        ref={el => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } }}
+        onChange={e => { setTitle(e.target.value); e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`; }} onBlur={saveTitle}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); } }}
+      />
+      <div className="ws-meta">
+        <span>{fmtDate(conv.created_at)}</span>
+        <span>·</span>
+        <select
+          value={conv.topic_id || ''} aria-label={en ? 'Topic' : 'الموضوع'}
+          onChange={async e => { await api.updateConversation({ id: conv.id, topicId: e.target.value || null }); await refresh(); }}
+          style={{ background: 'var(--surface)', border: '1px solid var(--line-strong)', borderRadius: 8, padding: '4px 8px', fontSize: 13.5 }}
+        >
+          <option value="">{en ? 'No topic' : 'بدون موضوع'}</option>
+          {data.topics.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+        <span>·</span>
+        <span>{conv.branches.length} {en ? 'branches' : 'فرعًا'} · {conv.branches.reduce((n, b) => n + b.messages.length, 0)} {en ? 'messages' : 'رسالة'}</span>
+      </div>
+
+      <nav className="crumbs" aria-label="breadcrumb">
+        {path.map((b, i) => (
+          <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            {i > 0 && <span className="sep">‹</span>}
+            <button className={b.id === branch.id ? 'current' : ''} onClick={() => goToBranch(b.id)}>{b.title}</button>
+          </span>
+        ))}
+      </nav>
+
+      {branch.kind !== 'main' && originMsg && (
+        <div className="branch-origin">
+          <b>{en ? 'Branched from:' : 'تفرّع من رسالة:'}</b> «{excerpt(originMsg.content, 160)}» —{' '}
+          {en ? 'exploring here never changes the original line.' : 'الاستكشاف هنا لا يغيّر الخط الأصلي أبدًا.'}
+        </div>
+      )}
+
+      {(siblingBranches.length > 1 || childBranches.length > 0) && (
+        <div className="branch-tabs">
+          {siblingBranches.map(b => (
+            <button key={b.id} className={`branch-tab ${b.id === branch.id ? 'active' : ''}`} onClick={() => goToBranch(b.id)}>
+              {b.kind === 'main' ? '◆' : '↳'} {b.title}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  /* One message renderer shared by the classic thread and the Focus stream:
+     chapters, replies, branches, annotations, comments and analysis all look
+     identical in both views. */
+  const renderChapterDivider = (m: Message) => (
+    <div className="chapter-divider">
+      <span className="chapter-divider-title" dir="auto">{chaptersByStart.get(m.id)!.title}</span>
+      <span className="chapter-divider-line" />
+      <button className="chapter-mini" title={en ? 'Rename chapter' : 'إعادة تسمية الفصل'} onClick={() => openChapterCreate(m)}>✎</button>
+      <button className="chapter-mini danger" title={en ? 'Delete chapter' : 'حذف الفصل'} onClick={() => void deleteChapter(chaptersByStart.get(m.id)!)}>✕</button>
+    </div>
+  );
+
+  const renderMessageCard = (m: Message, opts?: { speaker?: ReturnType<typeof speakerForMessage> }) => {
+    const sp = opts?.speaker || speakerForMessage(m, speakers);
+    const primary = isPrimarySpeaker(sp);
+    return (
+    <article id={`msg-${m.id}`} className={`message ${m.sender} ${m.isSpark || m.is_spark ? 'sparked' : ''} ${editingMsg?.id === m.id ? 'being-edited' : ''} ${flashId === m.id ? 'flash' : ''}`}
+      style={primary ? undefined : { background: speakerTint(sp.color, '26'), borderInlineStart: `4px solid ${sp.color}` }}
+      onContextMenu={e => openCtxMenu(e, m)}>
+      <div className="msg-head">
+        <span className="speaker-dot" style={{ background: sp.color }} />
+        <span className={`sender ${m.sender}`} style={primary ? undefined : { color: sp.color }}>{speakerDisplayName(sp, en)}</span>
+        {(m.isSpark || m.is_spark) && <span className="spark-badge" title={en ? 'Spark — an important idea worth returning to' : 'شرارة — فكرة مهمة تستحق العودة إليها'}>✦ {en ? 'Spark' : 'شرارة'}</span>}
+        {(m.comments?.length || 0) > 0 && <span className="comment-count" title={en ? 'Comments' : 'تعليقات'}>💬 {m.comments!.length}</span>}
+        <span className="msg-time">{new Date(m.created_at).toLocaleString(en ? 'en-US' : 'ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+        <span className="msg-anns">
+          {m.annotationIds.map(aid => {
+            const a = data.annotations.find(x => x.id === aid);
+            if (!a) return null;
+            return (
+              <span key={aid} className="ann-chip" style={{ borderColor: a.color, color: a.color }}>
+                {a.icon && <img src={`./${a.icon}`} alt="" />}
+                {!a.icon && <span className="dot" style={{ width: 7, height: 7, borderRadius: '50%', background: a.color, display: 'inline-block' }} />}
+                {en ? a.name : a.name_ar || a.name}
+              </span>
+            );
+          })}
+        </span>
+      </div>
+
+      {editingMsg?.id === m.id && focusMode ? (
+        <>
+          {draft.trim() || (m.attachments || []).length > 0
+            ? <MessageBody content={draft} en={en} />
+            : <div className="msg-body" style={{ color: 'var(--muted)' }}>{en ? '(empty)' : '(فارغ)'}</div>}
+          {(m.attachments || []).length > 0 && (
+            <div className="att-row">
+              {(m.attachments || []).map(a => (
+                <span key={a.id} className="att-card"><span className="att-ico">{a.kind === 'pdf' ? '📕' : a.kind === 'image' ? '🖼' : '📎'}</span><span className="att-name" dir="auto">{a.filename}</span></span>
+              ))}
+            </div>
+          )}
+        </>
+      ) : editingMsg?.id === m.id ? (
+        <div className="msg-live-preview">
+          <div className="msg-live-preview-label">✎ {en ? 'Live preview — you are editing this message in the composer below' : 'معاينة مباشرة — أنت تعدّل هذه الرسالة في المحرّر بالأسفل'}</div>
+          {draft.trim() || m.attachments?.length ? <MessageBody content={draft} en={en} /> : <div className="msg-body" style={{ color: 'var(--muted)' }}>{en ? '(empty)' : '(فارغ)'}</div>}
+          {(m.attachments || []).length > 0 && (
+            <div className="att-row">
+              {(m.attachments || []).map(a => (
+                <span key={a.id} className="att-card"><span className="att-ico">{a.kind === 'pdf' ? '📕' : a.kind === 'image' ? '🖼' : '📎'}</span><span className="att-name" dir="auto">{a.filename}</span></span>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {(() => {
+            const orig = m.reply_to_id ? branch.messages.find(x => x.id === m.reply_to_id) : undefined;
+            return orig ? (
+              <button type="button" className="reply-quote" onClick={() => jumpToMessage(orig.id)}
+                title={en ? 'Go to the original message' : 'الانتقال إلى الرسالة الأصلية'}>
+                <span className={`sender ${orig.sender}`} style={{ color: speakerForMessage(orig, speakers).color }}>{speakerDisplayName(speakerForMessage(orig, speakers), en)}</span>
+                <span className="reply-quote-text" dir="auto">{excerpt(orig.content, 120) || (orig.attachments?.length ? '📎' : '')}</span>
+              </button>
+            ) : null;
+          })()}
+          <MessageBody content={m.content} en={en} />
+          {(m.attachments || []).length > 0 && (
+            <div className="att-row">
+              {(m.attachments || []).map(a => a.kind === 'image' ? (
+                <img
+                  key={a.id} className="att-img" src={`attach:///${a.stored_name}`} alt={a.filename}
+                  title={a.filename} onClick={() => setViewer(a)}
+                />
+              ) : (
+                <div key={a.id} className="att-card">
+                  <span className="att-ico">{a.kind === 'pdf' ? '📕' : '📎'}</span>
+                  <span className="att-name" dir="auto">{a.filename} <small>· {fmtSize(a.size_bytes)}</small></span>
+                  {a.kind === 'pdf' && (
+                    <button className="btn small" onClick={() => setViewer(a)}>{en ? 'View' : 'عرض'}</button>
+                  )}
+                  <button className="btn small" onClick={async () => {
+                    const err = await api.openAttachment(a.stored_name);
+                    if (err) toast(err);
+                  }}>{en ? 'Open' : 'فتح'}</button>
+                </div>
+              ))}
+            </div>
+          )}
+          {directChildrenOf(m).length > 0 && (
+            <div className="branch-tags">
+              {directChildrenOf(m).map(b => (
+                <button
+                  key={b.id} className="branch-tag" onClick={() => goToBranch(b.id)}
+                  title={en ? 'Open this branch' : 'فتح هذا الفرع'}
+                ># {branchDisplayTitle(b, en)}</button>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {((m.comments?.length || 0) > 0 || commentFor === m.id) && (
+        <div className="msg-comments">
+          {(m.comments?.length || 0) > 0 && (
+            <div className="msg-comments-head">{en ? 'Comments' : 'تعليقات'} · {m.comments!.length}</div>
+          )}
+          {(m.comments || []).map(c => (
+            <div key={c.id} className="comment-item">
+              {editingCommentId === c.id ? (
+                <>
+                  <textarea className="textarea comment-editor" dir="auto" rows={3} autoFocus value={editCommentText}
+                    onChange={e => setEditCommentText(e.target.value)}
+                    onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void saveCommentEdit(); } }} />
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <button className="btn small primary" onClick={() => void saveCommentEdit()} disabled={!editCommentText.trim()}>{en ? 'Save comment' : 'حفظ التعليق'}</button>
+                    <button className="btn small" onClick={() => { setEditingCommentId(null); setEditCommentText(''); }}>{en ? 'Cancel' : 'إلغاء'}</button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="comment-body" dir="auto">{c.content}</div>
+                  <div className="comment-meta">
+                    <span>{new Date(c.created_at).toLocaleString(en ? 'en-US' : 'ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                    <button className="comment-act" onClick={() => { setEditingCommentId(c.id); setEditCommentText(c.content); }}>{en ? 'Edit' : 'تعديل'}</button>
+                    <button className="comment-act danger" onClick={async () => {
+                      if (window.confirm(en ? 'Delete this comment?' : 'حذف هذا التعليق؟')) { await api.deleteComment(c.id); await refresh(); }
+                    }}>{en ? 'Delete' : 'حذف'}</button>
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
+          {commentFor === m.id && (
+            <div className="comment-form">
+              <textarea className="textarea comment-editor" dir="auto" rows={3} autoFocus value={commentText}
+                onChange={e => setCommentText(e.target.value)}
+                onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void saveComment(m.id); } }}
+                placeholder={en ? 'Write a comment on this message — it will not change the message itself…' : 'اكتب تعليقًا على هذه الرسالة — لن يغيّر الرسالة نفسها…'} />
+              <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center' }}>
+                <button className="btn small primary" onClick={() => void saveComment(m.id)} disabled={!commentText.trim()}>{en ? 'Add comment' : 'إضافة التعليق'}</button>
+                <button className="btn small" onClick={() => { setCommentFor(null); setCommentText(''); }}>{en ? 'Cancel' : 'إلغاء'}</button>
+                <span className="hint"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {en ? 'to save' : 'للحفظ'}</span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {annFor === m.id && createPortal(
+        <div className="ann-pop" ref={annPopRef} onMouseDown={e => e.stopPropagation()}
+          style={annPos ? { top: annPos.top, left: annPos.left, width: annPos.width, maxHeight: annPos.maxHeight } : undefined}>
+          <h4>{en ? 'Labels — several allowed; tap again to remove' : 'التصنيفات — يمكن اختيار أكثر من واحد؛ انقر مجددًا للإزالة'}</h4>
+          {data.annotations.map(a => {
+            const on = m.annotationIds.includes(a.id);
+            return (
+              <button key={a.id} className={`ann-opt ${on ? 'on' : ''}`}
+                title={a.description || undefined}
+                onClick={async () => { await api.toggleAnnotation(m.id, a.id); await refresh(); setAnnFor(null); }}>
+                {a.icon ? <img src={`./${a.icon}`} alt="" /> : <span className="swatch" style={{ background: a.color }} />}
+                <span className="ann-opt-main">
+                  <span className="ann-opt-name">{en ? a.name : a.name_ar || a.name}</span>
+                  {a.description && <span className="ann-opt-desc" dir="auto">{a.description}</span>}
+                </span>
+                {on && <span className="check">✓</span>}
+              </button>
+            );
+          })}
+        </div>, document.body)}
+
+      {msgAnalysisFor(m.id).map(a => (
+        <div key={a.id} className="analysis-box" style={{ marginTop: 12 }}>
+          <h4>{en ? 'Message analysis' : 'تحليل الرسالة'}</h4>
+          <div className="meta">{a.provider} · {fmtDate(a.created_at)}</div>
+          <div className="body" dir="auto">{a.content}</div>
+        </div>
+      ))}
+    </article>
+    );
+  };
+
+  /* The draft rendered exactly like the message it will become, in place at
+     the end of the conversation — so the reader sees context while writing. */
+  const renderLiveBubble = () => {
+    const sp = activeSpeaker;
+    const primary = isPrimarySpeaker(sp);
+    return (
+      <article className={`message focus-live ${sp?.id === 'myself' ? 'myself' : 'me'}`}
+        style={primary ? undefined : { background: speakerTint(sp?.color, '24'), borderInlineStart: `4px solid ${sp?.color}` }}>
+        <div className="msg-head">
+          <span className="speaker-dot" style={{ background: sp?.color }} />
+          <span className="sender" style={primary ? undefined : { color: sp?.color }}>{speakerDisplayName(sp, en)}</span>
+          <span className="focus-live-badge">✎ {en ? 'Live output' : 'المخرجات المباشرة'}</span>
+          {replyTo && <span className="focus-reply-note">↩&nbsp;{speakerDisplayName(speakerForMessage(replyTo, speakers), en)}</span>}
+        </div>
+        {replyTo && (
+          <button type="button" className="reply-quote" onClick={() => jumpToMessage(replyTo.id)}>
+            <span className="sender" style={{ color: speakerForMessage(replyTo, speakers).color }}>{speakerDisplayName(speakerForMessage(replyTo, speakers), en)}</span>
+            <span className="reply-quote-text" dir="auto">{excerpt(replyTo.content, 110) || (replyTo.attachments?.length ? '📎' : '')}</span>
+          </button>
+        )}
+        {draft.trim() || pending.length > 0
+          ? <MessageBody content={draft} en={en} />
+          : <div className="focus-live-empty" dir="auto">{en ? 'Your words will appear here, exactly as they will read in the conversation…' : 'ستظهر كلماتك هنا تمامًا كما ستُقرأ في المحادثة…'}</div>}
+        {pending.length > 0 && (
+          <div className="att-row">
+            {pending.map(p => (
+              <span key={p.stored_name} className="att-card"><span className="att-ico">{p.kind === 'image' ? '🖼' : p.kind === 'pdf' ? '📕' : '📎'}</span><span className="att-name" dir="auto">{p.filename}</span></span>
+            ))}
+          </div>
+        )}
+      </article>
+    );
+  };
+
+  const renderAnalysisSection = () => (
+    <div style={{ marginTop: 24 }}>
+      <div className="thread-head" style={{ borderBottomWidth: 1 }}>
+        <h2 style={{ fontSize: 20 }}>{en ? 'Analysis' : 'التحليل'}</h2>
+        <span style={{ display: 'flex', gap: 8 }}>
+          <button className="btn small" onClick={() => setShowAnalysisForm(s => !s)}>
+            {en ? 'Add written analysis' : 'إضافة تحليل مكتوب'}
+          </button>
+        </span>
+      </div>
+      {showAnalysisForm && (
+        <div style={{ marginTop: 16 }}>
+          <textarea className="textarea" dir="auto" rows={6} value={analysisText}
+            onChange={e => setAnalysisText(e.target.value)}
+            placeholder={en ? 'Write your own analysis of this branch… (saved separately, never changes messages)' : 'اكتب تحليلك الخاص لهذا الفرع… (يُحفظ مستقلًا ولا يغيّر الرسائل أبدًا)'} />
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <button className="btn small primary" onClick={async () => {
+              if (!analysisText.trim()) return;
+              await api.createAnalysis({ scopeType: 'branch', scopeId: branch.id, content: analysisText.trim(), provider: en ? 'written by me' : 'كتبه المستخدم' });
+              setAnalysisText(''); setShowAnalysisForm(false); await refresh();
+            }}>{en ? 'Save analysis' : 'حفظ التحليل'}</button>
+          </div>
+        </div>
+      )}
+      {[...branchAnalysis, ...convAnalysis].map(a => (
+        <div key={a.id} className="analysis-box">
+          <h4>{a.scope_type === 'branch' ? (en ? 'Branch analysis' : 'تحليل الفرع') : (en ? 'Conversation analysis' : 'تحليل المحادثة')}</h4>
+          <div className="meta">{a.provider} · {fmtDate(a.created_at)} · {en ? 'saved independently — messages untouched' : 'محفوظ مستقلًا — الرسائل لم تتغيّر'}</div>
+          <div className="body" dir="auto">{a.content}</div>
+          <button className="btn small ghost" style={{ marginTop: 10 }} onClick={async () => { await api.deleteAnalysis(a.id); await refresh(); }}>
+            {en ? 'Delete analysis' : 'حذف التحليل'}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+
   if (!branch) return <div className="empty"><div className="big">{en ? 'No branches yet.' : 'لا توجد فروع بعد.'}</div></div>;
 
   return (
@@ -676,412 +1008,159 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
         )}
 
       <div className="ws-main">
-        <div className="ws-scroll" ref={wsScrollRef} onScroll={() => computeActiveChapter()}>
-          <div className="ws-inner">
-            <div className="ws-head">
-              <div className="eyebrow">{conv.is_journal || conv.isJournal ? (en ? 'JOURNAL · اليوميات' : 'اليوميات') : en ? 'CONVERSATION' : 'محادثة'}</div>
-              <textarea
-                className="ws-title" dir="auto" rows={1} value={title}
-                ref={el => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } }}
-                onChange={e => { setTitle(e.target.value); e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`; }} onBlur={saveTitle}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); } }}
-              />
-              <div className="ws-meta">
-                <span>{fmtDate(conv.created_at)}</span>
-                <span>·</span>
-                <select
-                  value={conv.topic_id || ''} aria-label={en ? 'Topic' : 'الموضوع'}
-                  onChange={async e => { await api.updateConversation({ id: conv.id, topicId: e.target.value || null }); await refresh(); }}
-                  style={{ background: 'var(--surface)', border: '1px solid var(--line-strong)', borderRadius: 8, padding: '4px 8px', fontSize: 13.5 }}
-                >
-                  <option value="">{en ? 'No topic' : 'بدون موضوع'}</option>
-                  {data.topics.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </select>
-                <span>·</span>
-                <span>{conv.branches.length} {en ? 'branches' : 'فرعًا'} · {conv.branches.reduce((n, b) => n + b.messages.length, 0)} {en ? 'messages' : 'رسالة'}</span>
-              </div>
-
-              <nav className="crumbs" aria-label="breadcrumb">
-                {path.map((b, i) => (
-                  <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    {i > 0 && <span className="sep">‹</span>}
-                    <button className={b.id === branch.id ? 'current' : ''} onClick={() => goToBranch(b.id)}>{b.title}</button>
+        {focusMode ? (
+          /* Focus Mode: one continuous conversation on the physical left,
+             the Preview Editor on the physical right. The draft is rendered
+             as the next message in context — or in place while editing — so
+             the writing always happens inside the conversation. */
+          <div className="focus-stage" aria-label={en ? 'Focus writing workspace' : 'مساحة كتابة التركيز'}>
+            <section className="focus-col focus-preview-col focus-stream" ref={focusStreamRef}
+              onScroll={() => computeActiveChapter()}
+              aria-label={en ? 'Conversation and live output' : 'المحادثة والمخرجات المباشرة'}>
+              <div className="focus-stream-inner">
+                {renderWorkspaceHead()}
+                {branchChapters.length > 0 && (
+                  <div className="focus-chapters" aria-label={en ? 'Chapters' : 'الفصول'}>
+                    <span className="focus-chapters-label">{en ? 'Chapters' : 'الفصول'}</span>
+                    {branchChapters.map((ch, i) => (
+                      <button key={ch.id} type="button"
+                        className={`focus-chapter-pill${i === activeChapter ? ' active' : ''}`}
+                        onClick={() => jumpToMessage(ch.start_message_id)}>
+                        <span className="focus-chapter-num">{i + 1}</span>
+                        <span dir="auto">{ch.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="focus-thread-label">
+                  <span dir="auto">{branch.title}</span>
+                  <span className="kind">
+                    {branch.kind !== 'main' && (en ? 'BRANCH' : 'فرع')}
+                    {childBranches.length > 0 && <>{branch.kind !== 'main' && ' · '}{childBranches.length} ↳</>}
                   </span>
-                ))}
-              </nav>
+                </div>
 
-              {branch.kind !== 'main' && originMsg && (
-                <div className="branch-origin">
-                  <b>{en ? 'Branched from:' : 'تفرّع من رسالة:'}</b> «{excerpt(originMsg.content, 160)}» —{' '}
-                  {en ? 'exploring here never changes the original line.' : 'الاستكشاف هنا لا يغيّر الخط الأصلي أبدًا.'}
+                {branch.messages.length === 0 && (
+                  <div className="empty">
+                    <div className="big">{en ? 'This line is empty.' : 'هذا الخط فارغ.'}</div>
+                    {en ? 'Write the first thought in the editor.' : 'اكتب أول فكرة في المحرّر.'}
+                  </div>
+                )}
+
+                <div className="thread">
+                  {branch.messages.map(m => (
+                    <Fragment key={m.id}>
+                      {chaptersByStart.get(m.id) && renderChapterDivider(m)}
+                      {renderMessageCard(m, editingMsg?.id === m.id ? { speaker: activeSpeaker } : undefined)}
+                    </Fragment>
+                  ))}
+                  {!editingMsg && renderLiveBubble()}
+                </div>
+                <div ref={endRef} />
+                {renderAnalysisSection()}
+              </div>
+            </section>
+
+            <section className="focus-col focus-editor-col" style={{ background: speakerTint(activeSpeaker?.color, '12') }}>
+              <div className="focus-editor-top">
+                <span className="focus-editor-label">{en ? 'Preview editor' : 'محرّر المعاينة'}</span>
+                {renderSpeakerPicker()}
+              </div>
+              {editingMsg && (
+                <div className="edit-bar" role="status">
+                  <span className="edit-bar-label">✎ {en ? 'Editing message' : 'تعديل رسالة'} <b>{speakerDisplayName(speakerForMessage(editingMsg, speakers), en)}</b></span>
+                  <span className="edit-bar-text" dir="auto">{excerpt(editingMsg.content, 80)}</span>
+                  <span className="edit-bar-actions">
+                    <button className="btn small primary" onClick={() => void saveEdit()} disabled={!draft.trim() && !(editingMsg.attachments?.length)}>{en ? 'Save changes' : 'حفظ التغييرات'}</button>
+                    <button className="btn small" onClick={() => cancelEdit()}>{en ? 'Cancel' : 'إلغاء'}</button>
+                  </span>
                 </div>
               )}
-
-              {(siblingBranches.length > 1 || childBranches.length > 0) && (
-                <div className="branch-tabs">
-                  {siblingBranches.map(b => (
-                    <button key={b.id} className={`branch-tab ${b.id === branch.id ? 'active' : ''}`} onClick={() => goToBranch(b.id)}>
-                      {b.kind === 'main' ? '◆' : '↳'} {b.title}
-                    </button>
+              {replyTo && (
+                <div className="reply-bar">
+                  <span className="reply-bar-label">{en ? 'Replying to' : 'الرد على'} <b>{speakerDisplayName(speakerForMessage(replyTo, speakers), en)}</b></span>
+                  <span className="reply-bar-text" dir="auto">{excerpt(replyTo.content, 110) || (replyTo.attachments?.length ? '📎' : '')}</span>
+                  <button onClick={() => setReplyTo(null)} title={en ? 'Cancel reply' : 'إلغاء الرد'}>×</button>
+                </div>
+              )}
+              {pending.length > 0 && (
+                <div className="pending-row">
+                  {pending.map(p => (
+                    <span key={p.stored_name} className="pending-chip">
+                      {p.kind === 'image' ? '🖼' : p.kind === 'pdf' ? '📕' : '📎'} <span dir="auto">{p.filename}</span> <small>{fmtSize(p.size_bytes)}</small>
+                      <button onClick={() => void discardPending(p)} title={en ? 'Remove attachment' : 'إزالة المرفق'}>×</button>
+                    </span>
                   ))}
                 </div>
               )}
-            </div>
-
-            {focusMode && (
-              <section className="focus-stage" ref={stageRef} aria-label={en ? 'Focus writing workspace' : 'مساحة كتابة التركيز'}>
-                {/* Physical LEFT column: the live rendered output. */}
-                <div className="focus-col focus-preview-col">
-                  <div className="focus-col-head">
-                    <span className="focus-col-title">{en ? 'Live output' : 'المخرجات المباشرة'}</span>
-                    <span className="focus-col-state">
-                      {editingMsg
-                        ? <>{en ? 'Editing existing message' : 'تعديل رسالة موجودة'}</>
-                        : (en ? 'New message' : 'رسالة جديدة')}
-                    </span>
-                  </div>
-                  <div className="focus-preview-scroll">
-                    <article className={`message focus-preview-card ${activeSpeaker?.id === 'myself' ? 'myself' : 'me'}`}
-                      style={{ background: speakerTint(activeSpeaker?.color, '2b'), borderInlineStart: `4px solid ${activeSpeaker?.color}` }}>
-                      <div className="msg-head">
-                        <span className="speaker-dot" style={{ background: activeSpeaker?.color }} />
-                        <span className="sender" style={{ color: activeSpeaker?.color }}>{speakerDisplayName(activeSpeaker, en)}</span>
-                        {editingMsg && <span className="focus-editing-badge">✎ {en ? 'being edited' : 'قيد التعديل'}</span>}
-                        {replyTo && <span className="focus-reply-note">↩&nbsp;{speakerDisplayName(speakerForMessage(replyTo, speakers), en)}</span>}
-                      </div>
-                      {draft.trim() || pending.length > 0 || (editingMsg?.attachments?.length || 0) > 0
-                        ? <MessageBody content={draft} en={en} />
-                        : (
-                          <div className="focus-preview-empty" dir="auto">
-                            {en ? 'Nothing to preview yet — start writing in the editor…' : 'لا شيء للمعاينة بعد — ابدأ الكتابة في المحرّر…'}
-                          </div>
-                        )}
-                      {pending.length > 0 && (
-                        <div className="att-row">
-                          {pending.map(p => (
-                            <span key={p.stored_name} className="att-card"><span className="att-ico">{p.kind === 'image' ? '🖼' : p.kind === 'pdf' ? '📕' : '📎'}</span><span className="att-name" dir="auto">{p.filename}</span></span>
-                          ))}
-                        </div>
-                      )}
-                      {editingMsg && (editingMsg.attachments || []).length > 0 && (
-                        <div className="att-row">
-                          {(editingMsg.attachments || []).map(a => (
-                            <span key={a.id} className="att-card"><span className="att-ico">{a.kind === 'pdf' ? '📕' : a.kind === 'image' ? '🖼' : '📎'}</span><span className="att-name" dir="auto">{a.filename}</span></span>
-                          ))}
-                        </div>
-                      )}
-                    </article>
-                    <p className="focus-preview-hint">{en ? 'Exactly as the committed message will read in the conversation.' : 'تمامًا كما ستُقرأ الرسالة بعد اعتمادها في المحادثة.'}</p>
-                  </div>
-                </div>
-
-                {/* Physical RIGHT column: the Preview Editor (writing area). */}
-                <div className="focus-col focus-editor-col" style={{ background: speakerTint(activeSpeaker?.color, '1c') }}>
-                  <div className="focus-col-head focus-editor-head">
-                    <span className="focus-col-title">{en ? 'Preview editor' : 'محرّر المعاينة'}</span>
-                    {renderSpeakerPicker()}
-                  </div>
-                  {editingMsg && (
-                    <div className="edit-bar" role="status">
-                      <span className="edit-bar-label">✎ {en ? 'Editing message' : 'تعديل رسالة'} <b>{speakerDisplayName(speakerForMessage(editingMsg, speakers), en)}</b></span>
-                      <span className="edit-bar-text" dir="auto">{excerpt(editingMsg.content, 80)}</span>
-                      <span className="edit-bar-actions">
-                        <button className="btn small primary" onClick={() => void saveEdit()} disabled={!draft.trim() && !(editingMsg.attachments?.length)}>{en ? 'Save changes' : 'حفظ التغييرات'}</button>
-                        <button className="btn small" onClick={() => cancelEdit()}>{en ? 'Cancel' : 'إلغاء'}</button>
-                      </span>
-                    </div>
-                  )}
-                  {replyTo && (
-                    <div className="reply-bar">
-                      <span className="reply-bar-label">{en ? 'Replying to' : 'الرد على'} <b>{speakerDisplayName(speakerForMessage(replyTo, speakers), en)}</b></span>
-                      <span className="reply-bar-text" dir="auto">{excerpt(replyTo.content, 110) || (replyTo.attachments?.length ? '📎' : '')}</span>
-                      <button onClick={() => setReplyTo(null)} title={en ? 'Cancel reply' : 'إلغاء الرد'}>×</button>
-                    </div>
-                  )}
-                  {pending.length > 0 && (
-                    <div className="pending-row">
-                      {pending.map(p => (
-                        <span key={p.stored_name} className="pending-chip">
-                          {p.kind === 'image' ? '🖼' : p.kind === 'pdf' ? '📕' : '📎'} <span dir="auto">{p.filename}</span> <small>{fmtSize(p.size_bytes)}</small>
-                          <button onClick={() => void discardPending(p)} title={en ? 'Remove attachment' : 'إزالة المرفق'}>×</button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <div className="focus-toolbar" role="toolbar" aria-label={en ? 'Formatting' : 'التنسيق'}>
-                    {FOCUS_TOOLS.map(t => (
-                      <button key={t.key} type="button" className="focus-tool" title={en ? t.titleEn : t.titleAr}
-                        onMouseDown={e => e.preventDefault()} onClick={() => runFocusTool(t.key)}>{t.label}</button>
-                    ))}
-                  </div>
-                  <textarea
-                    ref={focusEditorRef}
-                    className="focus-textarea"
-                    dir="auto" value={draft} onChange={e => setDraft(e.target.value)}
-                    onKeyDown={e => {
-                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void send(); }
-                      else if (e.key === 'Escape' && editingMsg) { e.preventDefault(); cancelEdit(); }
-                    }}
-                    placeholder={editingMsg
-                      ? (en ? 'Edit the message — the live output updates on the left…' : 'عدّل الرسالة — تتحدّث المخرجات المباشرة على اليسار…')
-                      : (en ? `Write as ${speakerDisplayName(activeSpeaker, en)}… Markdown, $math$, code fences and tables are supported.` : `اكتب بصفتك ${speakerDisplayName(activeSpeaker, en)}… يدعم Markdown والرياضيات $…$ وكتل الكود والجداول.`)}
-                  />
-                  <div className="composer-row focus-editor-foot">
-                    <span style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <button className="btn small" disabled={!!editingMsg} title={editingMsg ? (en ? 'Attachments belong to new messages' : 'المرفقات للرسائل الجديدة') : undefined} onClick={() => void pickFiles()}>📎 {en ? 'Attach file' : 'إرفاق ملف'}</button>
-                      <span className="hint"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {editingMsg ? (en ? 'to save changes' : 'لحفظ التغييرات') : (en ? 'to commit' : 'للاعتماد')}{editingMsg && <> · <span className="kbd">Esc</span> {en ? 'cancel' : 'للإلغاء'}</>}</span>
-                    </span>
-                    {editingMsg ? (
-                      <button className="btn primary" onClick={() => void saveEdit()} disabled={!draft.trim() && !(editingMsg.attachments?.length)}>
-                        {en ? 'Save changes' : 'حفظ التغييرات'}
-                      </button>
-                    ) : (
-                      <button className="btn primary" onClick={() => void send()} disabled={!draft.trim() && pending.length === 0}>
-                        ✓ {en ? 'Commit message' : 'اعتماد الرسالة'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </section>
-            )}
-
-            <div className="thread-head">
-              <h2>{branch.title}</h2>
-              <span className="kind">
-                {branch.kind === 'main' ? (en ? 'MAIN LINE' : 'الخط الرئيسي') : (en ? 'BRANCH' : 'فرع')}
-                {childBranches.length > 0 && <> · {childBranches.length} ↳</>}
-              </span>
-            </div>
-
-            {branch.messages.length === 0 && (
-              <div className="empty">
-                <div className="big">{en ? 'This line is empty.' : 'هذا الخط فارغ.'}</div>
-                {en ? 'Write the first thought below.' : 'اكتب أول فكرة في الأسفل.'}
-              </div>
-            )}
-
-            <div className="thread">
-            {branch.messages.map(m => (
-              <Fragment key={m.id}>
-                {chaptersByStart.get(m.id) && (
-                  <div className="chapter-divider">
-                    <span className="chapter-divider-title" dir="auto">{chaptersByStart.get(m.id)!.title}</span>
-                    <span className="chapter-divider-line" />
-                    <button className="chapter-mini" title={en ? 'Rename chapter' : 'إعادة تسمية الفصل'} onClick={() => openChapterCreate(m)}>✎</button>
-                    <button className="chapter-mini danger" title={en ? 'Delete chapter' : 'حذف الفصل'} onClick={() => void deleteChapter(chaptersByStart.get(m.id)!)}>✕</button>
-                  </div>
-                )}
-              <article id={`msg-${m.id}`} className={`message ${m.sender} ${m.isSpark || m.is_spark ? 'sparked' : ''} ${editingMsg?.id === m.id ? 'being-edited' : ''} ${flashId === m.id ? 'flash' : ''}`}
-                style={isPrimarySpeaker(speakerForMessage(m, speakers)) ? undefined : { background: speakerTint(speakerForMessage(m, speakers).color, '26'), borderInlineStart: `4px solid ${speakerForMessage(m, speakers).color}` }}
-                onContextMenu={e => openCtxMenu(e, m)}>
-                <div className="msg-head">
-                  <span className="speaker-dot" style={{ background: speakerForMessage(m, speakers).color }} />
-                  <span className={`sender ${m.sender}`} style={isPrimarySpeaker(speakerForMessage(m, speakers)) ? undefined : { color: speakerForMessage(m, speakers).color }}>{speakerDisplayName(speakerForMessage(m, speakers), en)}</span>
-                  {(m.isSpark || m.is_spark) && <span className="spark-badge" title={en ? 'Spark — an important idea worth returning to' : 'شرارة — فكرة مهمة تستحق العودة إليها'}>✦ {en ? 'Spark' : 'شرارة'}</span>}
-                  {(m.comments?.length || 0) > 0 && <span className="comment-count" title={en ? 'Comments' : 'تعليقات'}>💬 {m.comments!.length}</span>}
-                  <span className="msg-time">{new Date(m.created_at).toLocaleString(en ? 'en-US' : 'ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
-                  <span className="msg-anns">
-                    {m.annotationIds.map(aid => {
-                      const a = data.annotations.find(x => x.id === aid);
-                      if (!a) return null;
-                      return (
-                        <span key={aid} className="ann-chip" style={{ borderColor: a.color, color: a.color }}>
-                          {a.icon && <img src={`./${a.icon}`} alt="" />}
-                          {!a.icon && <span className="dot" style={{ width: 7, height: 7, borderRadius: '50%', background: a.color, display: 'inline-block' }} />}
-                          {en ? a.name : a.name_ar || a.name}
-                        </span>
-                      );
-                    })}
-                  </span>
-                </div>
-
-                {editingMsg?.id === m.id ? (
-                  <div className="msg-live-preview">
-                    <div className="msg-live-preview-label">✎ {focusMode
-                      ? (en ? 'You are editing this message in the Focus editor above — the live output is beside it.' : 'أنت تعدّل هذه الرسالة في محرّر التركيز بالأعلى — والمخرجات المباشرة بجانبه.')
-                      : (en ? 'Live preview — you are editing this message in the composer below' : 'معاينة مباشرة — أنت تعدّل هذه الرسالة في المحرّر بالأسفل')}</div>
-                    {focusMode
-                      ? <MessageBody content={m.content} en={en} />
-                      : (draft.trim() || m.attachments?.length ? <MessageBody content={draft} en={en} /> : <div className="msg-body" style={{ color: 'var(--muted)' }}>{en ? '(empty)' : '(فارغ)'}</div>)}
-                    {(m.attachments || []).length > 0 && (
-                      <div className="att-row">
-                        {(m.attachments || []).map(a => (
-                          <span key={a.id} className="att-card"><span className="att-ico">{a.kind === 'pdf' ? '📕' : a.kind === 'image' ? '🖼' : '📎'}</span><span className="att-name" dir="auto">{a.filename}</span></span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    {(() => {
-                      const orig = m.reply_to_id ? branch.messages.find(x => x.id === m.reply_to_id) : undefined;
-                      return orig ? (
-                        <button type="button" className="reply-quote" onClick={() => jumpToMessage(orig.id)}
-                          title={en ? 'Go to the original message' : 'الانتقال إلى الرسالة الأصلية'}>
-                          <span className={`sender ${orig.sender}`} style={{ color: speakerForMessage(orig, speakers).color }}>{speakerDisplayName(speakerForMessage(orig, speakers), en)}</span>
-                          <span className="reply-quote-text" dir="auto">{excerpt(orig.content, 120) || (orig.attachments?.length ? '📎' : '')}</span>
-                        </button>
-                      ) : null;
-                    })()}
-                    <MessageBody content={m.content} en={en} />
-                    {(m.attachments || []).length > 0 && (
-                      <div className="att-row">
-                        {(m.attachments || []).map(a => a.kind === 'image' ? (
-                          <img
-                            key={a.id} className="att-img" src={`attach:///${a.stored_name}`} alt={a.filename}
-                            title={a.filename} onClick={() => setViewer(a)}
-                          />
-                        ) : (
-                          <div key={a.id} className="att-card">
-                            <span className="att-ico">{a.kind === 'pdf' ? '📕' : '📎'}</span>
-                            <span className="att-name" dir="auto">{a.filename} <small>· {fmtSize(a.size_bytes)}</small></span>
-                            {a.kind === 'pdf' && (
-                              <button className="btn small" onClick={() => setViewer(a)}>{en ? 'View' : 'عرض'}</button>
-                            )}
-                            <button className="btn small" onClick={async () => {
-                              const err = await api.openAttachment(a.stored_name);
-                              if (err) toast(err);
-                            }}>{en ? 'Open' : 'فتح'}</button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {directChildrenOf(m).length > 0 && (
-                      <div className="branch-tags">
-                        {directChildrenOf(m).map(b => (
-                          <button
-                            key={b.id} className="branch-tag" onClick={() => goToBranch(b.id)}
-                            title={en ? 'Open this branch' : 'فتح هذا الفرع'}
-                          ># {branchDisplayTitle(b, en)}</button>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {((m.comments?.length || 0) > 0 || commentFor === m.id) && (
-                  <div className="msg-comments">
-                    {(m.comments?.length || 0) > 0 && (
-                      <div className="msg-comments-head">{en ? 'Comments' : 'تعليقات'} · {m.comments!.length}</div>
-                    )}
-                    {(m.comments || []).map(c => (
-                      <div key={c.id} className="comment-item">
-                        {editingCommentId === c.id ? (
-                          <>
-                            <textarea className="textarea comment-editor" dir="auto" rows={3} autoFocus value={editCommentText}
-                              onChange={e => setEditCommentText(e.target.value)}
-                              onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void saveCommentEdit(); } }} />
-                            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                              <button className="btn small primary" onClick={() => void saveCommentEdit()} disabled={!editCommentText.trim()}>{en ? 'Save comment' : 'حفظ التعليق'}</button>
-                              <button className="btn small" onClick={() => { setEditingCommentId(null); setEditCommentText(''); }}>{en ? 'Cancel' : 'إلغاء'}</button>
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <div className="comment-body" dir="auto">{c.content}</div>
-                            <div className="comment-meta">
-                              <span>{new Date(c.created_at).toLocaleString(en ? 'en-US' : 'ar-EG', { dateStyle: 'medium', timeStyle: 'short' })}</span>
-                              <button className="comment-act" onClick={() => { setEditingCommentId(c.id); setEditCommentText(c.content); }}>{en ? 'Edit' : 'تعديل'}</button>
-                              <button className="comment-act danger" onClick={async () => {
-                                if (window.confirm(en ? 'Delete this comment?' : 'حذف هذا التعليق؟')) { await api.deleteComment(c.id); await refresh(); }
-                              }}>{en ? 'Delete' : 'حذف'}</button>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    ))}
-                    {commentFor === m.id && (
-                      <div className="comment-form">
-                        <textarea className="textarea comment-editor" dir="auto" rows={3} autoFocus value={commentText}
-                          onChange={e => setCommentText(e.target.value)}
-                          onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void saveComment(m.id); } }}
-                          placeholder={en ? 'Write a comment on this message — it will not change the message itself…' : 'اكتب تعليقًا على هذه الرسالة — لن يغيّر الرسالة نفسها…'} />
-                        <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center' }}>
-                          <button className="btn small primary" onClick={() => void saveComment(m.id)} disabled={!commentText.trim()}>{en ? 'Add comment' : 'إضافة التعليق'}</button>
-                          <button className="btn small" onClick={() => { setCommentFor(null); setCommentText(''); }}>{en ? 'Cancel' : 'إلغاء'}</button>
-                          <span className="hint"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {en ? 'to save' : 'للحفظ'}</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {annFor === m.id && createPortal(
-                  <div className="ann-pop" ref={annPopRef} onMouseDown={e => e.stopPropagation()}
-                    style={annPos ? { top: annPos.top, left: annPos.left, width: annPos.width, maxHeight: annPos.maxHeight } : undefined}>
-                    <h4>{en ? 'Labels — several allowed; tap again to remove' : 'التصنيفات — يمكن اختيار أكثر من واحد؛ انقر مجددًا للإزالة'}</h4>
-                    {data.annotations.map(a => {
-                      const on = m.annotationIds.includes(a.id);
-                      return (
-                        <button key={a.id} className={`ann-opt ${on ? 'on' : ''}`}
-                          title={a.description || undefined}
-                          onClick={async () => { await api.toggleAnnotation(m.id, a.id); await refresh(); setAnnFor(null); }}>
-                          {a.icon ? <img src={`./${a.icon}`} alt="" /> : <span className="swatch" style={{ background: a.color }} />}
-                          <span className="ann-opt-main">
-                            <span className="ann-opt-name">{en ? a.name : a.name_ar || a.name}</span>
-                            {a.description && <span className="ann-opt-desc" dir="auto">{a.description}</span>}
-                          </span>
-                          {on && <span className="check">✓</span>}
-                        </button>
-                      );
-                    })}
-                  </div>, document.body)}
-
-                {msgAnalysisFor(m.id).map(a => (
-                  <div key={a.id} className="analysis-box" style={{ marginTop: 12 }}>
-                    <h4>{en ? 'Message analysis' : 'تحليل الرسالة'}</h4>
-                    <div className="meta">{a.provider} · {fmtDate(a.created_at)}</div>
-                    <div className="body" dir="auto">{a.content}</div>
-                  </div>
+              <div className="focus-toolbar" role="toolbar" aria-label={en ? 'Formatting' : 'التنسيق'}>
+                {FOCUS_TOOLS.map(t => (
+                  <button key={t.key} type="button" className="focus-tool" title={en ? t.titleEn : t.titleAr}
+                    onMouseDown={e => e.preventDefault()} onClick={() => runFocusTool(t.key)}>{t.label}</button>
                 ))}
-              </article>
-              </Fragment>
-            ))}
-            </div>
-
-            <div ref={endRef} />
-
-            {/* branch + conversation analysis */}
-            <div style={{ marginTop: 24 }}>
-              <div className="thread-head" style={{ borderBottomWidth: 1 }}>
-                <h2 style={{ fontSize: 20 }}>{en ? 'Analysis' : 'التحليل'}</h2>
-                <span style={{ display: 'flex', gap: 8 }}>
-                  <button className="btn small" onClick={() => setShowAnalysisForm(s => !s)}>
-                    {en ? 'Add written analysis' : 'إضافة تحليل مكتوب'}
+              </div>
+              <textarea
+                ref={focusEditorRef}
+                className="focus-textarea"
+                dir="auto" value={draft} onChange={e => setDraft(e.target.value)}
+                onKeyDown={e => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void send(); }
+                  else if (e.key === 'Escape' && editingMsg) { e.preventDefault(); cancelEdit(); }
+                }}
+                placeholder={editingMsg
+                  ? (en ? 'Edit the message — the live output updates on the left…' : 'عدّل الرسالة — تتحدّث المخرجات المباشرة على اليسار…')
+                  : (en ? `Write as ${speakerDisplayName(activeSpeaker, en)}… Markdown, $math$, code fences and tables are supported.` : `اكتب بصفتك ${speakerDisplayName(activeSpeaker, en)}… يدعم Markdown والرياضيات $…$ وكتل الكود والجداول.`)}
+              />
+              <div className="composer-row focus-editor-foot">
+                <span style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <button className="btn small" disabled={!!editingMsg} title={editingMsg ? (en ? 'Attachments belong to new messages' : 'المرفقات للرسائل الجديدة') : undefined} onClick={() => void pickFiles()}>📎 {en ? 'Attach file' : 'إرفاق ملف'}</button>
+                  <span className="hint"><span className="kbd">Ctrl</span> + <span className="kbd">Enter</span> {editingMsg ? (en ? 'to save changes' : 'لحفظ التغييرات') : (en ? 'to commit' : 'للاعتماد')}{editingMsg && <> · <span className="kbd">Esc</span> {en ? 'cancel' : 'للإلغاء'}</>}</span>
+                </span>
+                {editingMsg ? (
+                  <button className="btn primary" onClick={() => void saveEdit()} disabled={!draft.trim() && !(editingMsg.attachments?.length)}>
+                    {en ? 'Save changes' : 'حفظ التغييرات'}
                   </button>
+                ) : (
+                  <button className="btn primary" onClick={() => void send()} disabled={!draft.trim() && pending.length === 0}>
+                    ✓ {en ? 'Commit message' : 'اعتماد الرسالة'}
+                  </button>
+                )}
+              </div>
+            </section>
+          </div>
+        ) : (
+          <>
+          <div className="ws-scroll" ref={wsScrollRef} onScroll={() => computeActiveChapter()}>
+            <div className="ws-inner">
+              {renderWorkspaceHead()}
+              <div className="thread-head">
+                <h2>{branch.title}</h2>
+                <span className="kind">
+                  {branch.kind === 'main' ? (en ? 'MAIN LINE' : 'الخط الرئيسي') : (en ? 'BRANCH' : 'فرع')}
+                  {childBranches.length > 0 && <> · {childBranches.length} ↳</>}
                 </span>
               </div>
 
-              {showAnalysisForm && (
-                <div style={{ marginTop: 16 }}>
-                  <textarea className="textarea" dir="auto" rows={6} value={analysisText}
-                    onChange={e => setAnalysisText(e.target.value)}
-                    placeholder={en ? 'Write your own analysis of this branch… (saved separately, never changes messages)' : 'اكتب تحليلك الخاص لهذا الفرع… (يُحفظ مستقلًا ولا يغيّر الرسائل أبدًا)'} />
-                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-                    <button className="btn small primary" onClick={async () => {
-                      if (!analysisText.trim()) return;
-                      await api.createAnalysis({ scopeType: 'branch', scopeId: branch.id, content: analysisText.trim(), provider: en ? 'written by me' : 'كتبه المستخدم' });
-                      setAnalysisText(''); setShowAnalysisForm(false); await refresh();
-                    }}>{en ? 'Save analysis' : 'حفظ التحليل'}</button>
-                  </div>
+              {branch.messages.length === 0 && (
+                <div className="empty">
+                  <div className="big">{en ? 'This line is empty.' : 'هذا الخط فارغ.'}</div>
+                  {en ? 'Write the first thought below.' : 'اكتب أول فكرة في الأسفل.'}
                 </div>
               )}
 
-              {[...branchAnalysis, ...convAnalysis].map(a => (
-                <div key={a.id} className="analysis-box">
-                  <h4>{a.scope_type === 'branch' ? (en ? 'Branch analysis' : 'تحليل الفرع') : (en ? 'Conversation analysis' : 'تحليل المحادثة')}</h4>
-                  <div className="meta">{a.provider} · {fmtDate(a.created_at)} · {en ? 'saved independently — messages untouched' : 'محفوظ مستقلًا — الرسائل لم تتغيّر'}</div>
-                  <div className="body" dir="auto">{a.content}</div>
-                  <button className="btn small ghost" style={{ marginTop: 10 }} onClick={async () => { await api.deleteAnalysis(a.id); await refresh(); }}>
-                    {en ? 'Delete analysis' : 'حذف التحليل'}
-                  </button>
-                </div>
-              ))}
+              <div className="thread">
+                {branch.messages.map(m => (
+                  <Fragment key={m.id}>
+                    {chaptersByStart.get(m.id) && renderChapterDivider(m)}
+                    {renderMessageCard(m)}
+                  </Fragment>
+                ))}
+              </div>
+
+              <div ref={endRef} />
+              {renderAnalysisSection()}
             </div>
           </div>
-        </div>
-
-        {!focusMode && (
         <div className="composer">
           <div className="composer-inner">
             {renderSpeakerPicker()}
@@ -1141,6 +1220,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
             </div>
           </div>
         </div>
+          </>
         )}
       </div>
       </div>{/* /ws-content-row */}
