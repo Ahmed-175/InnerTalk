@@ -1032,14 +1032,6 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
                     ))}
                   </div>
                 )}
-                <div className="focus-thread-label">
-                  <span dir="auto">{branch.title}</span>
-                  <span className="kind">
-                    {branch.kind !== 'main' && (en ? 'BRANCH' : 'فرع')}
-                    {childBranches.length > 0 && <>{branch.kind !== 'main' && ' · '}{childBranches.length} ↳</>}
-                  </span>
-                </div>
-
                 {branch.messages.length === 0 && (
                   <div className="empty">
                     <div className="big">{en ? 'This line is empty.' : 'هذا الخط فارغ.'}</div>
