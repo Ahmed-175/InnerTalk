@@ -11,16 +11,26 @@ export interface Attachment {
 export interface PendingAttachment {
   kind: 'image' | 'pdf' | 'file'; filename: string; stored_name: string; mime: string; size_bytes: number;
 }
+export interface MessageComment {
+  id: string; message_id: string; content: string; created_at: string; updated_at: string;
+}
+export interface Chapter {
+  id: string; conversation_id: string; branch_id: string; start_message_id: string;
+  title: string; created_at: string; updated_at?: string;
+}
 export interface Message {
   id: string; branch_id: string; sender: 'me' | 'myself'; content: string;
   position: number; created_at: string; updated_at: string; annotationIds: string[];
   attachments?: Attachment[];
   reply_to_id?: string | null;
+  is_spark?: number; isSpark?: boolean;
+  comments?: MessageComment[];
 }
 export interface Branch {
   id: string; conversation_id: string; parent_branch_id: string | null;
   origin_message_id: string | null; title: string; kind: 'main' | 'branch';
   preset?: string | null; created_at: string; messages: Message[];
+  chapters?: Chapter[];
 }
 export interface Conversation {
   id: string; title: string; topic_id: string | null; is_journal: number; isJournal?: boolean;
@@ -35,6 +45,8 @@ export interface Bootstrap {
   journalEntries: { date: string; conversation_id: string }[];
   analysis: AnalysisResult[]; settings: Record<string, string>;
   attachments?: Attachment[];
+  comments?: MessageComment[];
+  chapters?: Chapter[];
 }
 export interface SearchHit {
   type: string; id: string; title?: string; content?: string; conversationId?: string;
@@ -75,6 +87,13 @@ export const api = {
   updateMessage: (a: { id: string; content?: string; sender?: 'me' | 'myself' }) => invoke<string>('updateMessage', a),
   deleteMessage: (id: string) => invoke<string>('deleteMessage', { id }),
   moveMessage: (id: string, direction: 'up' | 'down') => invoke<string>('moveMessage', { id, direction }),
+  toggleSpark: (messageId: string) => invoke<boolean>('toggleSpark', { messageId }),
+  createComment: (a: { messageId: string; content: string }) => invoke<string>('createComment', a),
+  updateComment: (a: { id: string; content: string }) => invoke<string>('updateComment', a),
+  deleteComment: (id: string) => invoke<string>('deleteComment', { id }),
+  createChapter: (a: { branchId: string; startMessageId: string; title: string; conversationId?: string | null }) => invoke<string>('createChapter', a),
+  renameChapter: (a: { id: string; title: string }) => invoke<string>('renameChapter', a),
+  deleteChapter: (id: string) => invoke<string>('deleteChapter', { id }),
   createAnnotation: (a: { name: string; color?: string; description?: string | null }) => invoke<string>('createAnnotation', a),
   updateAnnotation: (a: { id: string; name?: string; color?: string; nameAr?: string; description?: string | null }) => invoke<string>('updateAnnotation', a),
   deleteAnnotation: (id: string) => invoke<string>('deleteAnnotation', { id }),

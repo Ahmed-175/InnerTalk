@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, excerpt, fmtDate, todayLocal, type Bootstrap, type SearchHit } from './api';
 import ConversationWorkspace from './Conversation';
 
-type View = 'library' | 'conversations' | 'topics' | 'journal' | 'annotations' | 'analysis' | 'search' | 'settings' | 'conversation';
+type View = 'library' | 'conversations' | 'sparks' | 'topics' | 'journal' | 'annotations' | 'analysis' | 'search' | 'settings' | 'conversation';
 
 const NAV: { id: View; ar: string; en: string; ico: string }[] = [
   { id: 'library', ar: 'المكتبة', en: 'Library', ico: '⌂' },
   { id: 'conversations', ar: 'محادثاتي', en: 'Conversations', ico: '❦' },
+  { id: 'sparks', ar: 'الشرارات', en: 'Sparks', ico: '✦' },
   { id: 'topics', ar: 'الموضوعات', en: 'Topics', ico: '§' },
   { id: 'journal', ar: 'اليوميات', en: 'Journal', ico: '☀' },
   { id: 'annotations', ar: 'التصنيفات', en: 'Annotations', ico: '♞' },
@@ -24,6 +25,7 @@ export default function App() {
   const [view, setView] = useState<View>('library');
   const [openConvId, setOpenConvId] = useState<string>('');
   const [jumpBranchId, setJumpBranchId] = useState<string>('');
+  const [jumpMessageId, setJumpMessageId] = useState<string>('');
   const [jumpSeed, setJumpSeed] = useState(0);
   const [toastMsg, setToastMsg] = useState('');
   const toastTimer = useRef<number | undefined>(undefined);
@@ -59,9 +61,10 @@ export default function App() {
   }
   const set = async (key: string, value: string) => { await api.setSetting(key, value); await refresh(); };
 
-  const openConversation = useCallback((id: string, branchId = '') => {
+  const openConversation = useCallback((id: string, branchId = '', messageId = '') => {
     setOpenConvId(id);
     setJumpBranchId(branchId);
+    setJumpMessageId(messageId);
     setJumpSeed(n => n + 1);
     setView('conversation');
   }, []);
@@ -73,8 +76,8 @@ export default function App() {
     const h = window.location.hash.replace('#/', '').replace('#', '');
     if (h.startsWith('c/')) {
       const parts = h.split('/');
-      if (parts[1]) openConversation(parts[1], parts[2] || '');
-    } else if (['library','conversations','topics','journal','annotations','analysis','search','settings'].includes(h)) {
+      if (parts[1]) openConversation(parts[1], parts[2] || '', parts[3] || '');
+    } else if (['library','conversations','sparks','topics','journal','annotations','analysis','search','settings'].includes(h)) {
       setView(h as View);
     }
   }, [data, openConversation]);
@@ -124,6 +127,7 @@ export default function App() {
   const todayId = data.journalEntries.find(j => j.date === todayLocal())?.conversation_id;
   const regular = data.conversations.filter(c => !c.is_journal);
   const journals = data.conversations.filter(c => c.is_journal);
+  const sparkCount = data.conversations.reduce((n, c) => n + c.branches.reduce((m, b) => m + b.messages.filter(x => x.isSpark || x.is_spark).length, 0), 0);
   const msgCount = (c: typeof regular[number]) => c.branches.reduce((n, b) => n + b.messages.length, 0);
   const lastPreview = (c: typeof regular[number]) => {
     const main = c.branches.find(b => b.kind === 'main');
@@ -153,6 +157,7 @@ export default function App() {
               <span className="ico">{n.ico}</span>
               <span className="nav-lbl">{en ? n.en : n.ar}</span>
               {n.id === 'conversations' && <span className="count">{regular.length}</span>}
+              {n.id === 'sparks' && <span className="count">{sparkCount}</span>}
               {n.id === 'journal' && <span className="count">{journals.length}</span>}
               {n.id === 'analysis' && <span className="count">{data.analysis.length}</span>}
             </button>
@@ -186,6 +191,7 @@ export default function App() {
             key={`${openConv.id}:${jumpSeed}`}
             conv={openConv} data={data} lang={lang} refresh={refreshVoid} toast={toast}
             openConversation={openConversation} initialBranchId={jumpBranchId || undefined}
+            initialMessageId={jumpMessageId || undefined}
           />
         ) : view === 'library' ? (
           <LibraryView
@@ -197,6 +203,8 @@ export default function App() {
         ) : view === 'conversations' ? (
           <ConversationsView en={en} list={regular} refresh={refreshVoid} toast={toast} quickCreate={quickCreate} openConversation={openConversation}
             msgCount={msgCount} lastPreview={lastPreview} topics={data.topics} />
+        ) : view === 'sparks' ? (
+          <SparksView en={en} data={data} openConversation={openConversation} refresh={refreshVoid} toast={toast} />
         ) : view === 'topics' ? (
           <TopicsView en={en} data={data} refresh={refreshVoid} toast={toast} openConversation={openConversation} />
         ) : view === 'journal' ? (
@@ -352,6 +360,47 @@ function ConversationsView(p: {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ================= Sparks ================= */
+function SparksView(p: { en: boolean; data: Bootstrap; openConversation: (id: string, b?: string, m?: string) => void; refresh: () => Promise<void>; toast: (m: string) => void }) {
+  const { en } = p;
+  const sparks = useMemo(() => {
+    const out: { convId: string; convTitle: string; branchId: string; branchTitle: string; branchKind: string; msg: Bootstrap['conversations'][number]['branches'][number]['messages'][number] }[] = [];
+    for (const c of p.data.conversations) for (const b of c.branches) for (const m of b.messages) {
+      if (m.isSpark || m.is_spark) out.push({ convId: c.id, convTitle: c.title, branchId: b.id, branchTitle: b.title, branchKind: b.kind, msg: m });
+    }
+    return out.sort((a, b) => (b.msg.updated_at || '').localeCompare(a.msg.updated_at || ''));
+  }, [p.data]);
+
+  return (
+    <div className="page">
+      <div className="eyebrow">✦ {en ? 'SPARKS' : 'الشرارات'}</div>
+      <h1 className="page-title">{en ? 'Sparks' : 'الشرارات'}</h1>
+      <p className="page-lead">{en ? 'Important ideas you marked to revisit — across every conversation and branch. Select one to go straight to its original message.' : 'أفكار مهمة وسمتها لتعود إليها — عبر كل المحادثات والفروع. اختر واحدة لتنتقل مباشرة إلى رسالتها الأصلية.'}</p>
+      {sparks.length === 0 ? (
+        <div style={{ marginTop: 30 }} className="empty"><div className="big">{en ? 'No Sparks yet.' : 'لا شرارات بعد.'}</div>{en ? 'Right-click any message and choose “Add Spark” — it will glow gold here and in its conversation.' : 'انقر بزر الفأرة الأيمن على أي رسالة واختر «إضافة شرارة» — ستظهر هنا وفي محادثتها بلون ذهبي.'}</div>
+      ) : (
+        <div className="row-list" style={{ marginTop: 28 }}>
+          {sparks.map(s => (
+            <div key={s.msg.id} className="row-item spark-row">
+              <span className="spark-badge">✦</span>
+              <button style={{ textAlign: 'start', flex: 1, minWidth: 0 }} onClick={() => p.openConversation(s.convId, s.branchId, s.msg.id)}>
+                <div className="preview" dir="auto" style={{ whiteSpace: 'normal', fontSize: 16.5, color: 'var(--ink)' }}>{excerpt(s.msg.content.replace(/\s+/g, ' '), 160) || (en ? '(attachment)' : '(مرفق)')}</div>
+                <div className="meta" style={{ marginTop: 4 }}>
+                  {s.convTitle} · {s.branchKind === 'main' ? (en ? 'Main line' : 'الخط الرئيسي') : s.branchTitle} · {s.msg.sender === 'me' ? (en ? 'Me' : 'أنا') : en ? 'Myself' : 'ذاتي'} · {fmtDate(s.msg.updated_at)}
+                  {(s.msg.comments?.length || 0) > 0 && <> · 💬 {s.msg.comments!.length}</>}
+                </div>
+              </button>
+              <button className="btn small ghost spark-remove" title={en ? 'Remove Spark' : 'إزالة الشرارة'} onClick={async () => { await api.toggleSpark(s.msg.id); await p.refresh(); p.toast(en ? 'Spark removed.' : 'أُزيلت الشرارة.'); }}>
+                {en ? 'Remove ✦' : 'إزالة ✦'}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -593,7 +642,7 @@ function AnnotationsView(p: { en: boolean; data: Bootstrap; refresh: () => Promi
 }
 
 /* ================= Analysis history ================= */
-function AnalysisHistoryView(p: { en: boolean; data: Bootstrap; openConversation: (id: string, b?: string) => void; refresh: () => Promise<void>; toast: (m: string) => void }) {
+function AnalysisHistoryView(p: { en: boolean; data: Bootstrap; openConversation: (id: string, b?: string, m?: string) => void; refresh: () => Promise<void>; toast: (m: string) => void }) {
   const { en } = p;
   const scopeLabel = (a: Bootstrap['analysis'][number]) => {
     if (a.scope_type === 'conversation') return p.data.conversations.find(c => c.id === a.scope_id)?.title || '';
@@ -613,7 +662,7 @@ function AnalysisHistoryView(p: { en: boolean; data: Bootstrap; openConversation
       return;
     }
     for (const c of p.data.conversations) for (const b of c.branches)
-      if (b.messages.some(x => x.id === a.scope_id)) { p.openConversation(c.id, b.id); return; }
+      if (b.messages.some(x => x.id === a.scope_id)) { p.openConversation(c.id, b.id, a.scope_id); return; }
   };
   return (
     <div className="page">
@@ -643,7 +692,7 @@ function AnalysisHistoryView(p: { en: boolean; data: Bootstrap; openConversation
 }
 
 /* ================= Search ================= */
-function SearchView(p: { en: boolean; data: Bootstrap; openConversation: (id: string, b?: string) => void; goAnalysis: () => void }) {
+function SearchView(p: { en: boolean; data: Bootstrap; openConversation: (id: string, b?: string, m?: string) => void; goAnalysis: () => void }) {
   const { en } = p;
   const [q, setQ] = useState('');
   const [topicId, setTopicId] = useState('');
@@ -662,7 +711,7 @@ function SearchView(p: { en: boolean; data: Bootstrap; openConversation: (id: st
   };
   const open = (h: SearchHit) => {
     if (h.type === 'analysis') { p.goAnalysis(); return; }
-    if (h.conversationId) p.openConversation(h.conversationId, h.branchId || '');
+    if (h.conversationId) p.openConversation(h.conversationId, h.branchId || '', h.type === 'message' ? h.id : '');
   };
   return (
     <div className="page">
