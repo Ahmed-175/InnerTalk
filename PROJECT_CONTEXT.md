@@ -1,6 +1,6 @@
 # InnerTalk — Project Context
 
-_Last updated: Version 1.0.0 release frozen on `main`; `v2-dev` created for Version 2 development._
+_Last updated: Focus Mode experiment stopped; original experience restored on `experiment/gradual-editor-development` (branched from stable `main` v1.0.0). `main` remains the frozen v1.0.0 baseline; `v2-dev` unchanged._
 
 ## Product
 
@@ -87,3 +87,11 @@ Installer: `npm run dist` → `release/InnerTalk Setup 1.0.0.exe`
 - Package version bumped `0.1.0` → `1.0.0` (release bookkeeping only; no feature or behavioral change). Windows NSIS installer: `release/InnerTalk Setup 1.0.0.exe` (gitignored build output).
 - V1 verification: `npm test` 36/36 pass; `npm run build` (`tsc --noEmit && vite build`) succeeds; Electron launches cleanly with a fresh user-data directory and renders the Library; installer SHA-512 verification performed.
 - Known V1 limitations: Windows only (NSIS installer; no macOS/Linux packages); single-device local SQLite storage with no cloud sync or accounts; no AI by design; no automated UI/E2E test suite (tests cover DB invariants, annotation-menu geometry, branch-title generation); installer is unsigned (Windows SmartScreen warning possible); bundled `.webp` chess glyphs were supplied by the project owner and their license should be verified before any third-party redistribution.
+
+## Restoration after Focus Mode experiment (2026-12-23)
+
+- **Decision:** the Focus Mode experiment (`experiment/focus-mode`, 6 commits over `origin/v2-dev` tip `73fe17d`: docs plan, chapters/sparks data layer, mode-switching, Focus editor+KaTeX, Chapters/Sparks UI, verification docs) did not achieve the intended experience and was **stopped**. That branch is preserved untouched as a backup — never merged, never deleted, no commits rewritten, no force-push.
+- **Restoration:** fresh branch **`experiment/gradual-editor-development`** created from the original stable default branch — remote HEAD `main` at `fd9502f` (tag `v1.0.0`). No code was carried over: the branch contains the original composer/layout, no mode toggle, no KaTeX, no chapters/sparks schema or UI (verified by source scan of `src/` + `electron/` + `package.json`). Note `origin/v2-dev` (`73fe17d`) differs from `main` only by CI workflow + docs and remains intact for its own purpose.
+- **Data safety:** databases created by the experiment (extra `chapters` table, `messages.is_spark`, `writing_mode` setting) open cleanly in the restored app — the extra objects are simply dormant/ignored; all conversations, messages, branches, replies, annotations, and attachments remain readable (verified against an experiment-era DB file).
+- **Verification:** `npm test` 36/36 pass; `npm run build` ✓; seeded-DB Electron screenshots verified the original experience end to end — conversation creation, Me (أنا)/Myself (ذاتي) cards and sender toggle, original plain composer with attach + Ctrl+Enter, Markdown/code rendering, reply quote block, branch tree + Main Line isolation (branch message absent from Main Line), chess annotation chip («مهم», ann-important), and attachment metadata/preview path.
+- **New methodology (from now on):** gradual, one approved feature at a time — understand → inspect existing code → propose minimal design → implement only that → test → document here → commit/push → wait for feedback. No Focus Mode, no bundled multi-feature changes, no redesign of the interaction model. First candidate topic for discussion (not yet approved or implemented): improving the existing writing experience within the current composer/editor.
