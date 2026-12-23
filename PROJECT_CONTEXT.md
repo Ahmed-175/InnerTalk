@@ -1,6 +1,6 @@
 # InnerTalk — Project Context
 
-_Last updated: Focus Mode experiment stopped; original experience restored on `experiment/gradual-editor-development` (branched from stable `main` v1.0.0). `main` remains the frozen v1.0.0 baseline; `v2-dev` unchanged._
+_Last updated: v2.0.0 released — redesign merged to `main` (with the GitHub Actions release workflow from `v2-dev`) and tagged `v2.0.0`; `v2-dev` synced to `main`. `experiment/focus-mode` remains preserved untouched._
 
 ## Product
 
@@ -19,7 +19,7 @@ Arabic-first RTL editorial UI (IBM Plex Sans Arabic bundled), light/dark themes,
 | Splash | `splash.html`, `public/icon.png` | Official artwork, warm off-white background |
 
 Run: `npm start` (build + Electron) · Tests: `npm test` (node:test, `tests/db.test.cjs`) ·
-Installer: `npm run dist` → `release/InnerTalk Setup 1.0.0.exe`
+Installer: `npm run dist` → `release/InnerTalk Setup 2.0.0.exe` (releases are normally built by GitHub Actions from version tags — see *Automated releases*)
 
 ## Data model (SQLite)
 
@@ -136,3 +136,10 @@ _Implemented on `experiment/gradual-editor-development`, extending the existing 
 - **Phase 5 — Conversation Outline (Chapters):** new per-branch `chapters` table anchored at `start_message_id` (UNIQUE, FK cascade removes only the marker; `conversation_id`/`updated_at` match the experiment-era shape so those DBs' chapters/sparks become live instead of breaking). `createChapter` (message must belong to the branch; one marker per message)/`renameChapter`/`deleteChapter`. UI: slim 46px marker rail on the **physical right** of the Content workspace in both RTL and LTR (rail is first flex item + `[dir=ltr] row-reverse`), proportional markers (`src/chapters.mjs`: `markerFraction`, `orderedChapters`, `activeChapterIndex`, …), hover tooltip (title + "Message x of y" + preview), click = jump/flash, scroll-aware active marker, right-click marker = rename. Subtle chapter dividers in the thread (with ✎/✕), context-menu Add/Rename/Delete chapter (title always user-entered). Ordering derives from message position — moving messages reorders the outline, deleting an anchor removes its marker, nothing can detach. Each branch has its own outline. UI name is "Chapters / فصول" to avoid colliding with category Topics (الموضوعات).
 - **Phase 6 — Integration/polish:** composer auto-grow while editing (capped 42vh), attach disabled during edit (attachments belong to new messages; attachment-only messages can be edited to empty text, text messages cannot), delete-message confirm now names the cascade (comments/Spark/chapter marker), Reply during an edit first resolves the edit, tab bar shows an "editing" note. Export/import v2 includes `comments`/`chapters`/`is_spark`; v1 backups import with defaults (Spark off, no comments/chapters); `clearAll` wipes the new tables. Schema/indexes are additive with in-place migrations (`is_spark` ALTER; new tables via `CREATE TABLE IF NOT EXISTS`).
 - **Phase 7 — Testing (49/49 pass; `npm run build` ✓):** 6 new DB tests (Spark toggle persistence + edit-preservation; comment CRUD/survive-edit/cascade; chapter create/rename/delete/per-branch independence/move-reorder/anchor-delete; export-import round-trip + v1 defaults; old-DB migration; branch-delete cascade never touching Main Line) + 7 `tests/chapters.test.mjs` unit tests. Electron screenshots verified with a seeded Arabic DB: Content tab (rail markers, chapter divider), Branches tab (full-area tree, composer hidden), Sparks view (Main Line + branch sparks), Spark deep-link jump (centered auto-scroll, gold highlight, active marker), context-menu Edit → composer loads message → live preview updates in card → Save persists with the stashed draft restored, comment rendering under a mid-conversation message (count, edit/delete), and a branch showing only its own outline marker.
+
+## Version 2.0.0 release (2026-12-23)
+
+- **Integration to `main`:** `main` fast-forwarded to `origin/v2-dev` (`73fe17d`, carrying `.github/workflows/release.yml` from PRs #15–#17), then merged `experiment/gradual-editor-development` (`0f14412`; only conflict was `PROJECT_CONTEXT.md` EOF appends — both the *Automated releases* section and the redesign sections kept). `v2-dev` synced to the new `main` tip after tagging.
+- **Release bookkeeping:** package version `1.0.0` → `2.0.0` (`npm version`, incl. lockfile), README version/development text updated, `CHANGELOG.md` gained the v2.0.0 entry. (The Actions workflow also sets the version from the tag at build time.)
+- **Tag & automation:** annotated tag `v2.0.0` on the release commit triggers *Release Windows Installer* on `windows-latest`: `npm ci` → `npm test` (49) → set version from tag → build → `npm run dist -- --publish never` → SHA-512 verify → publish `InnerTalk Setup 2.0.0.exe` to the v2.0.0 GitHub Release. The rc.1/rc.2 runs already proved this pipeline (bot-published releases with assets); v2.0.0 is the first run exercising the PR #17 asset-name fix.
+- **Verification before tagging:** merged tree `npm test` 49/49 ✓, `npm run build` ✓ (plus the redesign's Electron screenshot pass on the feature branch).

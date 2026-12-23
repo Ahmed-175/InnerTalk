@@ -2,6 +2,55 @@
 
 All notable changes to InnerTalk are documented here.
 
+## [v2.0.0] — 2026-12-23
+
+The workspace redesign: the same private, offline-first notebook for conversations
+with yourself — now with dedicated Content/Branches tabs, editing through the main
+composer, message comments, Sparks for the ideas worth revisiting, and a
+Conversation Outline for navigating long conversations. Still no AI, no accounts,
+no telemetry, no cloud; existing user data upgrades in place.
+
+### What's new
+
+- **Workspace tabs:** each conversation opens on the **Content** tab (reading,
+  writing, editing). The full branch tree moved into its own **Branches** tab, so
+  exploring variations never crowds the writing space; switching tabs preserves
+  your scroll position, draft, and branch.
+- **Unified editing:** editing a message (right-click → *Edit message*) loads it
+  into the main composer with a live preview in place, Save/Cancel, and your
+  unfinished draft safely stashed and restored. Message ID, position, replies,
+  branches, annotations, and comments are all preserved.
+- **Comments:** annotate any individual message — especially one mid-conversation —
+  without changing its text. Comments are stored independently, editable and
+  deletable, and survive edits to the original message.
+- **Sparks (✦):** mark important messages as Sparks — gold-highlighted in place
+  and collected in a dedicated Sparks view across all conversations and branches.
+  One click jumps straight back to the original message.
+- **Conversation Outline (chapters):** divide a long conversation into named
+  chapters from a message's context menu. A slim marker rail on the right edge
+  (like video chapters) shows every boundary with hover previews; click to jump.
+  Each branch keeps its own independent outline, and markers always follow their
+  messages when messages move.
+
+### Under the hood
+
+- Additive SQLite schema with in-place migrations (`messages.is_spark`,
+  `message_comments`, per-branch outline `chapters`); v1 backups still import
+  (new fields default safely), and export/import now includes comments, chapters,
+  and sparks.
+- Releases are built and published automatically by GitHub Actions
+  (`.github/workflows/release.yml`) from version tags, with the installer
+  checksum verified before publishing.
+- 49 automated tests cover the data layer (including sparks, comments, outline
+  independence, migrations, and export/import), annotation-menu geometry, and
+  branch-title generation. No new dependencies; still fully offline.
+
+### Installation
+
+Download `InnerTalk Setup 2.0.0.exe` from the [v2.0.0 release](https://github.com/Ahmed-175/InnerTalk/releases/tag/v2.0.0)
+and run the installer on Windows. Existing v1 data upgrades in place — your
+conversations, branches, annotations, and attachments carry over untouched.
+
 ## [v1.0.0] — 2026-12-22
 
 First stable public release of InnerTalk — a private, offline-first Windows

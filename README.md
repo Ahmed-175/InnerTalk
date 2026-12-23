@@ -4,7 +4,7 @@
 
 # InnerTalk
 
-**Version 1.0.0** · [Release notes](CHANGELOG.md)
+**Version 2.0.0** · [Release notes](CHANGELOG.md)
 
 **A private, offline-first notebook for conversations with yourself.**
 
@@ -308,7 +308,7 @@ npm start
 # Run the test suite (49 tests)
 npm test
 
-# Build the Windows installer (release/InnerTalk Setup 1.0.0.exe)
+# Build the Windows installer (release/InnerTalk Setup 2.0.0.exe)
 npm run dist
 ```
 
@@ -370,11 +370,12 @@ InnerTalk/
 
 ## Development
 
-`main` is the frozen stable **v1.0.0** baseline; Version 2 development happens on
-`v2-dev`. For each V2 task, branch from `v2-dev`, implement and test the change,
-update `PROJECT_CONTEXT.md`, push the branch, and open a pull request targeting
-`v2-dev` (never `main`). Version 2 will be integrated into `main` later through a
-reviewed PR and published under a new tag such as `v2.0.0`.
+`main` is the stable release branch — currently **v2.0.0** (the workspace redesign:
+Content/Branches tabs, unified composer editing, comments, Sparks, and the
+Conversation Outline). For each V2 task, branch from `v2-dev` (kept in sync with
+`main` at release time), implement and test the change, update
+`PROJECT_CONTEXT.md`, push the branch, and open a pull request targeting `v2-dev`.
+Releases are cut from `main` by pushing a version tag (see *Releasing* below).
 
 ```bash
 npm test       # data layer, menu positioning, branch-title & outline logic (49 tests)
