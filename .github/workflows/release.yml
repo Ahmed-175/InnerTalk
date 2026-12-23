@@ -57,7 +57,15 @@ jobs:
           if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
             throw "Tag '$($env:TAG)' is not semantic versioning (expected e.g. v1.0.0, v1.0.1, v1.1.0, v2.0.0)"
           }
-          npm version $version --no-git-tag-version
+          # `npm version` fails with "Version not changed" when package.json is
+          # already at the tag version (the usual case for a release commit).
+          $current = node -p "require('./package.json').version"
+          if ($current -eq $version) {
+            "package.json is already at $version; skipping npm version."
+          } else {
+            npm version $version --no-git-tag-version
+            if ($LASTEXITCODE -ne 0) { throw "npm version $version failed with exit code $LASTEXITCODE" }
+          }
 
       - name: Production build
         run: npm run build
