@@ -125,6 +125,21 @@ All screenshots are captured from the actual application (sample content in Arab
   composer; the reply shows a clickable quote block that jumps back to the original.
   A reply continues the current line — a branch explores independently. The two
   interactions are deliberately separate.
+- **Workspace tabs:** each conversation opens on the **Content** tab (reading,
+  writing, editing); the full branch tree lives in its own **Branches** tab, so
+  exploring variations never crowds the writing space. Switching tabs keeps your
+  place, draft, and branch.
+- **Unified editing & comments:** editing a message loads it into the main composer
+  (your unfinished draft is kept safe and restored afterwards) with a live preview
+  in place. **Comments** annotate any message — especially one mid-conversation —
+  without changing its text.
+- **Sparks (✦):** mark any message as a Spark — the ideas worth returning to. They
+  glow gold in place and gather in the dedicated Sparks view; one click jumps
+  straight back to the original message, in any branch.
+- **Conversation Outline (chapters):** divide a long conversation into named
+  chapters from the message's right-click menu. A slim marker rail on the right
+  edge (like video chapters) shows each boundary — hover for its title and
+  preview, click to jump. Every branch keeps its own independent outline.
 
 ### Non-Linear Branches (the core mechanic)
 - Branch **any** message with guided presets — *Why might this be right?*, *Challenge
@@ -217,7 +232,7 @@ can never rewrite what you originally wrote.
 | **DOMPurify** | ^3.5.2 | Sanitizing rendered Markdown HTML |
 | **IBM Plex Sans Arabic** (`@fontsource/ibm-plex-sans-arabic`) | ^5.2.5 | Bundled Arabic typography (300–700), zero network fonts |
 | **electron-builder** | ^26.0.0 | NSIS Windows installer (`release/InnerTalk Setup *.exe`) |
-| **Node.js test runner** | built-in | 36 automated tests (`node --test`) covering the data layer, menu positioning, and branch titles |
+| **Node.js test runner** | built-in | 49 automated tests (`node --test`) covering the data layer, menu positioning, branch titles, and the conversation outline |
 
 No accounts, no servers, no telemetry, no network calls at runtime. The AI
 integration that existed in an early revision was removed completely — see
@@ -290,7 +305,7 @@ npm install
 # Build and launch the desktop app
 npm start
 
-# Run the test suite (36 tests)
+# Run the test suite (49 tests)
 npm test
 
 # Build the Windows installer (release/InnerTalk Setup 1.0.0.exe)
@@ -362,7 +377,7 @@ update `PROJECT_CONTEXT.md`, push the branch, and open a pull request targeting
 reviewed PR and published under a new tag such as `v2.0.0`.
 
 ```bash
-npm test       # data layer, menu positioning, branch-title logic (36 tests)
+npm test       # data layer, menu positioning, branch-title & outline logic (49 tests)
 npm run build  # tsc --noEmit + Vite production build
 ```
 

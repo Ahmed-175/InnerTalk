@@ -54,6 +54,21 @@ CREATE TABLE IF NOT EXISTS messages (
   sender TEXT NOT NULL CHECK (sender IN ('me','myself')),
   content TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
   reply_to_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+  is_spark INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS message_comments (
+  id TEXT PRIMARY KEY,
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chapters (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+  start_message_id TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS annotations (
@@ -82,6 +97,8 @@ CREATE TABLE IF NOT EXISTS attachments (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_branch ON messages(branch_id, position);
+CREATE INDEX IF NOT EXISTS idx_comments_message ON message_comments(message_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_chapters_branch ON chapters(branch_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_branches_conv ON branches(conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_analysis_scope ON analysis_results(scope_type, scope_id);
 CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id, created_at);
@@ -121,6 +138,13 @@ class InnerTalkDB {
     if (!annCols.includes('description')) {
       this.run('ALTER TABLE annotations ADD COLUMN description TEXT');
     }
+    // Migration for databases created before Sparks existed. (Databases from
+    // the stopped Focus Mode experiment already carry is_spark/chapters with
+    // this same shape, so their sparks and chapters simply become live.)
+    if (!cols.includes('is_spark')) {
+      this.run('ALTER TABLE messages ADD COLUMN is_spark INTEGER NOT NULL DEFAULT 0');
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_messages_spark ON messages(is_spark);');
     this.seedDefaults();
     this.persist();
     return this;
@@ -200,8 +224,30 @@ class InnerTalkDB {
       if (!attByMessage.has(a.message_id)) attByMessage.set(a.message_id, []);
       attByMessage.get(a.message_id).push(a);
     }
-    const msgMap = new Map(messages.map(m => [m.id, { ...m, annotationIds: byMessage.get(m.id) || [], attachments: attByMessage.get(m.id) || [] }]));
-    const branchMap = new Map(branches.map(b => [b.id, { ...b, messages: [] }]));
+    const commentRows = this.q('SELECT * FROM message_comments ORDER BY message_id, created_at');
+    const commentsByMessage = new Map();
+    for (const c of commentRows) {
+      if (!commentsByMessage.has(c.message_id)) commentsByMessage.set(c.message_id, []);
+      commentsByMessage.get(c.message_id).push(c);
+    }
+    const msgMap = new Map(messages.map(m => [m.id, {
+      ...m,
+      isSpark: !!m.is_spark,
+      annotationIds: byMessage.get(m.id) || [],
+      attachments: attByMessage.get(m.id) || [],
+      comments: commentsByMessage.get(m.id) || [],
+    }]));
+    const chapterRows = this.q('SELECT * FROM chapters ORDER BY created_at');
+    const msgPos = new Map(messages.map(m => [m.id, m.position]));
+    const chaptersByBranch = new Map();
+    for (const ch of chapterRows) {
+      if (!chaptersByBranch.has(ch.branch_id)) chaptersByBranch.set(ch.branch_id, []);
+      chaptersByBranch.get(ch.branch_id).push(ch);
+    }
+    for (const list of chaptersByBranch.values()) {
+      list.sort((a, b2) => (msgPos.get(a.start_message_id) ?? 0) - (msgPos.get(b2.start_message_id) ?? 0));
+    }
+    const branchMap = new Map(branches.map(b => [b.id, { ...b, messages: [], chapters: chaptersByBranch.get(b.id) || [] }]));
     for (const m of messages) {
       const b = branchMap.get(m.branch_id);
       if (b) b.messages.push(msgMap.get(m.id));
@@ -218,6 +264,8 @@ class InnerTalkDB {
       journalEntries: this.q('SELECT * FROM journal_entries ORDER BY date DESC'),
       analysis: this.q('SELECT * FROM analysis_results ORDER BY created_at DESC'),
       attachments: this.q('SELECT * FROM attachments ORDER BY created_at'),
+      comments: commentRows,
+      chapters: chapterRows,
     };
   }
 
@@ -361,6 +409,85 @@ class InnerTalkDB {
     this.persist(); return id;
   }
 
+  /* ---------------- sparks ---------------- */
+  toggleSpark({ messageId }) {
+    const m = this.one('SELECT is_spark FROM messages WHERE id=?', [messageId]);
+    if (!m) throw new Error('الرسالة غير موجودة');
+    const next = m.is_spark ? 0 : 1;
+    this.run('UPDATE messages SET is_spark=? WHERE id=?', [next, messageId]);
+    this.persist(); return !!next;
+  }
+
+  /* ---------------- message comments ----------------
+   * Comments annotate a message without changing it: they live in their own
+   * table, survive message edits, and cascade away only with their message. */
+  createComment({ messageId, content }) {
+    const m = this.one('SELECT id FROM messages WHERE id=?', [messageId]);
+    if (!m) throw new Error('الرسالة غير موجودة');
+    const text = String(content || '').trim();
+    if (!text) throw new Error('التعليق فارغ');
+    const id = uid(), t = now();
+    this.run('INSERT INTO message_comments(id,message_id,content,created_at,updated_at) VALUES(?,?,?,?,?)',
+      [id, messageId, text, t, t]);
+    this.persist(); return id;
+  }
+
+  updateComment({ id, content }) {
+    const c = this.one('SELECT * FROM message_comments WHERE id=?', [id]);
+    if (!c) throw new Error('التعليق غير موجود');
+    const text = String(content ?? c.content).trim();
+    if (!text) throw new Error('التعليق فارغ');
+    this.run('UPDATE message_comments SET content=?, updated_at=? WHERE id=?', [text, now(), id]);
+    this.persist(); return id;
+  }
+
+  deleteComment({ id }) {
+    this.run('DELETE FROM message_comments WHERE id=?', [id]);
+    this.persist(); return id;
+  }
+
+  /* ---------------- conversation outline (chapters) ----------------
+   * A chapter is an outline marker anchored at its first message inside one
+   * branch. Ordering is always derived from message position, so moving
+   * messages reorders the outline and deleting the anchor removes only the
+   * marker — markers can never detach from their message. */
+  createChapter({ branchId, startMessageId, title, conversationId = null }) {
+    const br = this.one('SELECT * FROM branches WHERE id=?', [branchId]);
+    if (!br) throw new Error('الفرع غير موجود');
+    if (conversationId && br.conversation_id !== conversationId) throw new Error('الفرع لا ينتمي إلى هذه المحادثة');
+    const msg = this.one('SELECT * FROM messages WHERE id=?', [startMessageId]);
+    if (!msg) throw new Error('الرسالة غير موجودة');
+    if (msg.branch_id !== branchId) throw new Error('يجب أن يبدأ الفصل من رسالة داخل نفس الخط');
+    const cleaned = String(title || '').trim();
+    if (!cleaned) throw new Error('أعطِ الفصل عنوانًا أولًا');
+    const existing = this.one('SELECT id FROM chapters WHERE start_message_id=?', [startMessageId]);
+    if (existing) throw new Error('هذه الرسالة بداية فصل بالفعل');
+    const id = uid(), t = now();
+    this.run('INSERT INTO chapters(id,conversation_id,branch_id,start_message_id,title,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+      [id, br.conversation_id, branchId, startMessageId, cleaned, t, t]);
+    this.touchConversation(br.conversation_id);
+    this.persist(); return id;
+  }
+
+  renameChapter({ id, title }) {
+    const ch = this.one('SELECT * FROM chapters WHERE id=?', [id]);
+    if (!ch) throw new Error('الفصل غير موجود');
+    const cleaned = String(title ?? ch.title).trim();
+    if (!cleaned) throw new Error('أعطِ الفصل عنوانًا أولًا');
+    this.run('UPDATE chapters SET title=?, updated_at=? WHERE id=?', [cleaned, now(), id]);
+    this.touchConversation(ch.conversation_id);
+    this.persist(); return id;
+  }
+
+  deleteChapter({ id }) {
+    const ch = this.one('SELECT * FROM chapters WHERE id=?', [id]);
+    if (!ch) throw new Error('الفصل غير موجود');
+    // Only the marker is removed — messages are never deleted with a chapter.
+    this.run('DELETE FROM chapters WHERE id=?', [id]);
+    this.touchConversation(ch.conversation_id);
+    this.persist(); return id;
+  }
+
   /* ---------------- annotations ---------------- */
   createAnnotation({ name, color = '#6b7250', icon = null, description = null }) {
     const id = uid();
@@ -434,7 +561,7 @@ class InnerTalkDB {
   /* ---------------- export / import / clear ---------------- */
   exportAll() {
     return {
-      app: 'InnerTalk', version: 1, exportedAt: now(),
+      app: 'InnerTalk', version: 2, exportedAt: now(),
       settings: Object.fromEntries(this.q('SELECT * FROM settings').map(s => [s.key, s.value])),
       topics: this.q('SELECT * FROM topics'),
       conversations: this.q('SELECT * FROM conversations'),
@@ -445,18 +572,27 @@ class InnerTalkDB {
       analysisResults: this.q('SELECT * FROM analysis_results'),
       journalEntries: this.q('SELECT * FROM journal_entries'),
       attachments: this.q('SELECT * FROM attachments'),
+      comments: this.q('SELECT * FROM message_comments ORDER BY created_at'),
+      chapters: this.q('SELECT * FROM chapters ORDER BY created_at'),
     };
   }
 
   importAll(data) {
     if (!data || data.app !== 'InnerTalk') throw new Error('ملف نسخة احتياطية غير صالح');
     this.db.exec('PRAGMA foreign_keys=OFF;');
-    for (const t of ['attachments','message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
+    for (const t of ['chapters','message_comments','attachments','message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
       this.run(`DELETE FROM ${t}`);
     }
     const ins = (table, cols, rows) => {
       for (const r of rows || []) {
-        const vals = cols.map(c => (r[c] === undefined ? null : r[c]));
+        const vals = cols.map(c => {
+          // Old (v1) backups have no is_spark and no comments/chapters at all:
+          // sparks default to 0 instead of failing the NOT NULL constraint.
+          if (r[c] === undefined || r[c] === null) {
+            return (table === 'messages' && c === 'is_spark') ? 0 : null;
+          }
+          return r[c];
+        });
         this.run(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`, vals);
       }
     };
@@ -464,7 +600,14 @@ class InnerTalkDB {
     ins('annotations', ['id','name','name_ar','color','icon','description','is_default','created_at'], data.annotations);
     ins('conversations', ['id','title','topic_id','is_journal','journal_date','created_at','updated_at'], data.conversations);
     ins('branches', ['id','conversation_id','parent_branch_id','origin_message_id','title','kind','preset','created_at'], data.branches);
-    ins('messages', ['id','branch_id','sender','content','position','reply_to_id','created_at','updated_at'], data.messages);
+    ins('messages', ['id','branch_id','sender','content','position','reply_to_id','is_spark','created_at','updated_at'], data.messages);
+    ins('chapters', ['id','conversation_id','branch_id','start_message_id','title','created_at','updated_at'],
+      (data.chapters || []).map(ch => ({
+        ...ch,
+        conversation_id: ch.conversation_id || (data.branches || []).find(b => b.id === ch.branch_id)?.conversation_id || null,
+        updated_at: ch.updated_at || ch.created_at || now(),
+      })));
+    ins('message_comments', ['id','message_id','content','created_at','updated_at'], data.comments);
     ins('message_annotations', ['message_id','annotation_id'], data.messageAnnotations);
     ins('analysis_results', ['id','scope_type','scope_id','provider','content','created_at'], data.analysisResults);
     ins('journal_entries', ['date','conversation_id'], data.journalEntries);
@@ -480,7 +623,7 @@ class InnerTalkDB {
 
   clearAll() {
     this.db.exec('PRAGMA foreign_keys=OFF;');
-    for (const t of ['attachments','message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
+    for (const t of ['chapters','message_comments','attachments','message_annotations','analysis_results','messages','branches','journal_entries','conversations','topics','annotations','settings']) {
       this.run(`DELETE FROM ${t}`);
     }
     this.db.exec('PRAGMA foreign_keys=ON;');
@@ -495,7 +638,10 @@ class InnerTalkDB {
 const METHODS = [
   'getBootstrap','createConversation','updateConversation','deleteConversation','getOrCreateJournal',
   'createTopic','updateTopic','deleteTopic','createBranch','renameBranch','deleteBranch',
-  'addMessage','updateMessage','deleteMessage','moveMessage','createAnnotation','updateAnnotation',
+  'addMessage','updateMessage','deleteMessage','moveMessage','toggleSpark',
+  'createComment','updateComment','deleteComment',
+  'createChapter','renameChapter','deleteChapter',
+  'createAnnotation','updateAnnotation',
   'deleteAnnotation','toggleMessageAnnotation','createAnalysis','deleteAnalysis','setSetting',
   'search','exportAll','importAll','clearAll',
 ];

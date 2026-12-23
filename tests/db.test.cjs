@@ -423,6 +423,201 @@ test('migration: annotations table without description column gains it and backf
   assert.ok(a.description && a.description.length >= 10, 'definition backfilled on old DB');
 });
 
+test('sparks: toggle persists across reopen, independent of content edits', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 't.sqlite');
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const id = db.createConversation({ title: 'شرارات' });
+  const main = mainOf(conv(db, id));
+  const m1 = db.addMessage({ branchId: main.id, sender: 'me', content: 'فكرة تستحق العودة' });
+  const m2 = db.addMessage({ branchId: main.id, sender: 'myself', content: 'عادية' });
+  assert.equal(db.toggleSpark({ messageId: m1 }), true);
+  assert.equal(db.toggleSpark({ messageId: m2 }), true);
+  assert.equal(db.toggleSpark({ messageId: m2 }), false);
+
+  const db2 = new InnerTalkDB(file);
+  await db2.init();
+  let msgs = conv(db2, id).branches[0].messages;
+  assert.equal(msgs.find(m => m.id === m1).isSpark, true, 'spark survives restart');
+  assert.equal(msgs.find(m => m.id === m2).isSpark, false);
+  // Editing the message text keeps its ID, position, and Spark.
+  db2.updateMessage({ id: m1, content: 'فكرة معدّلة تستحق العودة أكثر' });
+  msgs = conv(db2, id).branches[0].messages;
+  assert.equal(msgs[0].id, m1);
+  assert.equal(msgs[0].isSpark, true);
+  assert.throws(() => db2.toggleSpark({ messageId: 'missing' }), /غير موجودة/);
+});
+
+test('comments: CRUD, survive message edits, cascade with their message only', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 't.sqlite');
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const id = db.createConversation({ title: 'تعليقات' });
+  const main = mainOf(conv(db, id));
+  const m1 = db.addMessage({ branchId: main.id, sender: 'me', content: 'رسالة في المنتصف' });
+  const m2 = db.addMessage({ branchId: main.id, sender: 'myself', content: 'تالية' });
+  const c1 = db.createComment({ messageId: m1, content: 'لاحظت تناقضًا هنا' });
+  const c2 = db.createComment({ messageId: m1, content: 'أرجع لهذا لاحقًا' });
+  assert.throws(() => db.createComment({ messageId: m1, content: '   ' }), /فارغ/);
+  assert.throws(() => db.createComment({ messageId: 'missing', content: 'x' }), /غير موجودة/);
+
+  const db2 = new InnerTalkDB(file);
+  await db2.init();
+  let msg = conv(db2, id).branches[0].messages.find(m => m.id === m1);
+  assert.deepEqual(msg.comments.map(c => c.id), [c1, c2], 'comments survive restart, in order');
+  assert.equal(boot(db2).comments.length, 2);
+
+  // Editing the message itself must not touch its comments.
+  db2.updateMessage({ id: m1, content: 'رسالة معدّلة في المنتصف' });
+  msg = conv(db2, id).branches[0].messages.find(m => m.id === m1);
+  assert.equal(msg.comments.length, 2);
+  assert.equal(msg.comments[0].content, 'لاحظت تناقضًا هنا');
+
+  db2.updateComment({ id: c1, content: 'تناقض واضح هنا' });
+  db2.deleteComment({ id: c2 });
+  msg = conv(db2, id).branches[0].messages.find(m => m.id === m2);
+  assert.equal(msg.comments.length, 0, 'other message unaffected');
+  msg = conv(db2, id).branches[0].messages.find(m => m.id === m1);
+  assert.deepEqual(msg.comments.map(c => c.content), ['تناقض واضح هنا']);
+
+  db2.deleteMessage({ id: m1 });
+  assert.equal(boot(db2).comments.length, 0, 'comments cascade with their message');
+});
+
+test('chapters: create/rename/delete, per-branch independence, boundaries by message order', async () => {
+  const db = await freshDb();
+  const id = db.createConversation({ title: 'فصول' });
+  const main = mainOf(conv(db, id));
+  const m1 = db.addMessage({ branchId: main.id, sender: 'me', content: '١' });
+  const m2 = db.addMessage({ branchId: main.id, sender: 'myself', content: '٢' });
+  const m3 = db.addMessage({ branchId: main.id, sender: 'me', content: '٣' });
+  const m4 = db.addMessage({ branchId: main.id, sender: 'myself', content: '٤' });
+
+  const ch2 = db.createChapter({ branchId: main.id, startMessageId: m3, title: 'Understanding the Problem' });
+  const ch1 = db.createChapter({ branchId: main.id, startMessageId: m1, title: 'Introduction' });
+  // Outline order is message order (Introduction 1..2, Understanding 3..4).
+  assert.deepEqual(mainOf(conv(db, id)).chapters.map(c => c.id), [ch1, ch2]);
+  assert.throws(() => db.createChapter({ branchId: main.id, startMessageId: m1, title: 'مكرر' }), /بداية فصل بالفعل/);
+  assert.throws(() => db.createChapter({ branchId: main.id, startMessageId: m2, title: '  ' }), /عنوانًا/);
+
+  db.renameChapter({ id: ch2, title: 'الفهم العميق' });
+  assert.equal(mainOf(conv(db, id)).chapters.find(c => c.id === ch2).title, 'الفهم العميق');
+
+  // A branch keeps its own independent outline.
+  const br = db.createBranch({ conversationId: id, originMessageId: m1, title: 'فرع مستقل' });
+  const bm = db.addMessage({ branchId: br, sender: 'me', content: 'داخل الفرع' });
+  const bch = db.createChapter({ branchId: br, startMessageId: bm, title: 'فصل الفرع' });
+  const after = conv(db, id);
+  assert.deepEqual(after.branches.find(b => b.id === br).chapters.map(c => c.id), [bch]);
+  assert.deepEqual(mainOf(after).chapters.map(c => c.id), [ch1, ch2], 'main outline untouched by branch chapter');
+  // A chapter cannot anchor to a message of another branch.
+  assert.throws(() => db.createChapter({ branchId: main.id, startMessageId: bm, title: 'عابر' }), /نفس الخط/);
+
+  // Moving the anchor message reorders the outline (no detached markers).
+  db.moveMessage({ id: m3, direction: 'up' });
+  db.moveMessage({ id: m3, direction: 'up' });
+  assert.deepEqual(mainOf(conv(db, id)).chapters.map(c => c.id), [ch2, ch1]);
+
+  // Deleting only the marker leaves the messages intact.
+  db.deleteChapter({ id: ch1 });
+  assert.equal(mainOf(conv(db, id)).messages.length, 4);
+  assert.deepEqual(mainOf(conv(db, id)).chapters.map(c => c.id), [ch2]);
+
+  // Deleting the anchor message removes its marker — never a dangling outline entry.
+  db.deleteMessage({ id: m3 });
+  assert.deepEqual(mainOf(conv(db, id)).chapters, []);
+});
+
+test('chapters/comments/sparks survive export-import; old v1 backups import with defaults', async () => {
+  const db = await freshDb();
+  const id = db.createConversation({ title: 'تصدير جديد' });
+  const main = mainOf(conv(db, id));
+  const m1 = db.addMessage({ branchId: main.id, sender: 'me', content: 'أولى' });
+  const m2 = db.addMessage({ branchId: main.id, sender: 'myself', content: 'ثانية' });
+  db.toggleSpark({ messageId: m2 });
+  db.createComment({ messageId: m1, content: 'تعليق مهم' });
+  db.createChapter({ branchId: main.id, startMessageId: m2, title: 'الثانية' });
+  const exported = db.exportAll();
+  assert.equal(exported.comments.length, 1);
+  assert.equal(exported.chapters.length, 1);
+
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const db2 = new InnerTalkDB(path.join(dir2, 't.sqlite'));
+  await db2.init();
+  db2.importAll(exported);
+  const c = conv(db2, id);
+  assert.equal(c.branches[0].messages.find(m => m.id === m2).isSpark, true);
+  assert.equal(c.branches[0].messages.find(m => m.id === m1).comments[0].content, 'تعليق مهم');
+  assert.equal(c.branches[0].chapters[0].title, 'الثانية');
+
+  // v1-shaped backup: messages without is_spark, no comments/chapters keys.
+  const v1 = JSON.parse(JSON.stringify(exported));
+  delete v1.comments; delete v1.chapters;
+  for (const m of v1.messages) delete m.is_spark;
+  const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const db3 = new InnerTalkDB(path.join(dir3, 't.sqlite'));
+  await db3.init();
+  db3.importAll(v1);
+  const c3 = conv(db3, id);
+  assert.equal(c3.branches[0].messages.length, 2);
+  assert.ok(c3.branches[0].messages.every(m => !m.isSpark), 'missing is_spark defaults to off');
+  assert.deepEqual(c3.branches[0].chapters, []);
+});
+
+test('migration: old database without is_spark/comments/chapters gains them', async () => {
+  const initSqlJs = require('sql.js');
+  const SQL = await initSqlJs({ locateFile: () => path.join(path.dirname(require.resolve('sql.js')), 'sql-wasm.wasm') });
+  const raw = new SQL.Database();
+  // Minimal old-shaped core tables only (SCHEMA creates the rest on open).
+  raw.exec(`CREATE TABLE messages (
+    id TEXT PRIMARY KEY, branch_id TEXT,
+    sender TEXT NOT NULL, content TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innertalk-test-'));
+  const file = path.join(dir, 'old.sqlite');
+  fs.writeFileSync(file, Buffer.from(raw.export()));
+
+  const db = new InnerTalkDB(file);
+  await db.init();
+  const cols = db.q("PRAGMA table_info(messages)").map(c => c.name);
+  assert.ok(cols.includes('is_spark'), 'is_spark column added by migration');
+  assert.ok(cols.includes('reply_to_id'), 'reply_to_id still added by migration');
+  const id = db.createConversation({ title: 'بعد ترقية الشرارات' });
+  const main = mainOf(conv(db, id));
+  const m1 = db.addMessage({ branchId: main.id, sender: 'me', content: 'أول' });
+  db.toggleSpark({ messageId: m1 });
+  db.createComment({ messageId: m1, content: 'تعليق بعد الترقية' });
+  db.createChapter({ branchId: main.id, startMessageId: m1, title: 'البداية' });
+
+  const db2 = new InnerTalkDB(file);
+  await db2.init();
+  const msg = conv(db2, id).branches[0].messages[0];
+  assert.equal(msg.isSpark, true);
+  assert.equal(msg.comments.length, 1);
+  assert.equal(conv(db2, id).branches[0].chapters[0].title, 'البداية');
+});
+
+test('deleting a branch cascades its chapters/comments/sparks but never the main line', async () => {
+  const db = await freshDb();
+  const id = db.createConversation({ title: 'حذف فرع' });
+  const main = mainOf(conv(db, id));
+  const m1 = db.addMessage({ branchId: main.id, sender: 'me', content: 'رئيسية' });
+  db.toggleSpark({ messageId: m1 });
+  const br = db.createBranch({ conversationId: id, originMessageId: m1, title: 'فرع' });
+  const bm = db.addMessage({ branchId: br, sender: 'me', content: 'فرعية' });
+  db.toggleSpark({ messageId: bm });
+  db.createComment({ messageId: bm, content: 'تعليق فرعي' });
+  db.createChapter({ branchId: br, startMessageId: bm, title: 'فصل فرعي' });
+  db.deleteBranch({ id: br });
+  const b = boot(db);
+  assert.equal(b.chapters.length, 0);
+  assert.equal(b.comments.length, 0);
+  assert.deepEqual(b.conversations[0].branches.map(x => x.id), [main.id]);
+  assert.equal(mainOf(b.conversations[0]).messages[0].isSpark, true, 'main spark untouched');
+});
+
 test('clearAll wipes user data but reseeds defaults', async () => {
   const db = await freshDb();
   db.createConversation({ title: 'سيمسح' });

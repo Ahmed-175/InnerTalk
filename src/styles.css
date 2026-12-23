@@ -19,6 +19,8 @@
   --olive-soft: #edefe2;
   --danger: #a84a3c;
   --danger-soft: #f6e8e3;
+  --spark: #b7791f;
+  --spark-soft: #fbf0d3;
   --reader-size: 22px;
   --sidebar-w: 268px;
 }
@@ -37,6 +39,8 @@
   --olive-soft: #262a1e;
   --danger: #d08a7a;
   --danger-soft: #33231f;
+  --spark: #e3b959;
+  --spark-soft: #33300f;
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body, #root { height: 100%; }
@@ -525,3 +529,130 @@ input[type='range'] { accent-color: var(--olive); }
 .viewer-fig figcaption { display: flex; gap: 18px; align-items: center; color: #fff; font-size: 15px; }
 .viewer-img { max-width: min(92vw, 1100px); max-height: 82vh; border-radius: 12px; }
 .pdf-frame { width: min(92vw, 1000px); height: 82vh; background: #fff; border-radius: 12px; border: none; }
+
+/* ---------- workspace tabs: Content / Branches ---------- */
+.workspace { flex-direction: column; }
+.ws-tabs {
+  display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+  padding: 10px 22px; border-bottom: 1px solid var(--line); background: var(--bg);
+}
+.ws-tabs button[role='tab'] {
+  padding: 7px 18px; border-radius: 99px; font-size: 15px; font-weight: 600;
+  color: var(--muted); border: 1px solid transparent;
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.ws-tabs button[role='tab']:hover { color: var(--olive-deep); background: var(--olive-soft); }
+.ws-tabs button[role='tab'].active {
+  color: var(--olive-deep); background: var(--olive-soft); border-color: var(--line-strong);
+}
+.ws-tab-count {
+  font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 99px;
+  background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink-soft);
+}
+.ws-editing-note { margin-inline-start: auto; font-size: 13px; font-weight: 600; color: var(--olive-deep); }
+.ws-content-row { display: flex; flex: 1; min-height: 0; }
+/* The outline rail is the FIRST flex item; in RTL it lands on the physical
+   right, and row-reverse does the same in LTR — so the rail is always on
+   the right side, as specified, in both interface languages. */
+[dir='ltr'] .ws-content-row { flex-direction: row-reverse; }
+.ws-branches { display: none; flex: 1; min-height: 0; overflow-y: auto; }
+.workspace.tab-branches .ws-content-row { display: none; }
+.workspace.tab-branches .ws-branches { display: block; }
+.branches-inner { padding-bottom: 60px; }
+.branches-title { font-size: 30px; font-weight: 700; margin-bottom: 8px; }
+.branches-hint { font-size: 15px; color: var(--muted); line-height: 1.9; margin-bottom: 8px; max-width: 620px; }
+.branches-panel { width: auto; border: none; background: transparent; overflow: visible; padding: 10px 0 0; }
+
+/* ---------- Conversation Outline rail (physical right, slim) ---------- */
+.outline-rail {
+  width: 46px; flex-shrink: 0; position: relative;
+  border-left: 1px solid var(--line); background: var(--bg);
+}
+.outline-track {
+  position: absolute; top: 20px; bottom: 20px; left: 50%; width: 2px;
+  transform: translateX(-50%); background: var(--line-strong); border-radius: 2px;
+}
+.outline-marker-wrap {
+  position: absolute; left: 50%; transform: translate(-50%, -50%);
+}
+.outline-marker { position: relative; display: block; padding: 7px 3px; }
+.outline-tick {
+  display: block; width: 17px; height: 4px; border-radius: 99px;
+  background: var(--faint); transition: width .15s ease, background .15s ease;
+}
+.outline-marker:hover .outline-tick { background: var(--olive); width: 26px; }
+.outline-marker.active .outline-tick { background: var(--olive-deep); width: 26px; height: 5px; }
+.outline-tip {
+  position: absolute; right: calc(100% + 12px); top: 50%;
+  transform: translateY(-50%) translateX(6px);
+  width: 215px; padding: 11px 14px; text-align: start;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 11px;
+  box-shadow: 0 10px 28px rgba(30, 26, 16, .13); z-index: 40;
+  opacity: 0; pointer-events: none; transition: opacity .15s ease, transform .15s ease;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.outline-marker:hover .outline-tip, .outline-marker:focus-visible .outline-tip { opacity: 1; transform: translateY(-50%) translateX(0); }
+.outline-tip-title { font-size: 15px; font-weight: 700; color: var(--ink); line-height: 1.6; }
+.outline-tip-meta { font-size: 12px; color: var(--olive); font-weight: 600; }
+.outline-tip-preview { font-size: 13px; color: var(--muted); line-height: 1.7; }
+
+/* chapter boundaries inside the thread */
+.chapter-divider { display: flex; align-items: center; gap: 10px; padding: 8px 2px 2px; }
+.chapter-divider-title { font-size: 15px; font-weight: 700; color: var(--olive-deep); letter-spacing: .01em; }
+.chapter-divider-line { flex: 1; height: 1px; background: var(--line-strong); }
+.chapter-mini { font-size: 13px; color: var(--faint); padding: 3px 7px; border-radius: 6px; line-height: 1; }
+.chapter-mini:hover { color: var(--olive-deep); background: var(--olive-soft); }
+.chapter-mini.danger:hover { color: var(--danger); background: var(--danger-soft); }
+
+/* ---------- Sparks ---------- */
+.message.sparked { border-inline-start: 4px solid var(--spark); outline: 1.5px solid var(--spark); outline-offset: -1px; }
+.spark-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; font-weight: 700; color: var(--spark);
+  background: var(--spark-soft); border: 1px solid var(--spark);
+  border-radius: 99px; padding: 2px 10px; line-height: 1.6;
+}
+.comment-count { font-size: 12px; font-weight: 600; color: var(--muted); }
+.ctx-item.spark-on { color: var(--spark); font-weight: 700; }
+.ctx-item.spark-on:hover { background: var(--spark-soft); color: var(--spark); }
+
+/* ---------- unified editing (composer) ---------- */
+.message.being-edited { outline: 2px dashed var(--olive); outline-offset: 2px; }
+.msg-live-preview {
+  border: 1px dashed var(--line-strong); border-radius: 10px;
+  padding: 12px 14px; margin-bottom: 4px; background: var(--surface);
+}
+.msg-live-preview-label { font-size: 12.5px; font-weight: 600; color: var(--olive-deep); margin-bottom: 8px; }
+.edit-bar {
+  display: flex; gap: 10px; align-items: center; margin-bottom: 10px;
+  border-inline-start: 3px solid var(--olive); background: var(--olive-soft);
+  border-radius: 8px; padding: 9px 13px; font-size: 14.5px; color: var(--ink-soft);
+}
+.edit-bar-label { flex-shrink: 0; font-weight: 600; color: var(--olive-deep); }
+.edit-bar-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; color: var(--muted); }
+.edit-bar-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.composer textarea.editing-textarea {
+  font-size: var(--reader-size); line-height: 1.95; min-height: 150px;
+  max-height: 42vh; overflow-y: auto; border-color: var(--olive);
+}
+.btn:disabled { opacity: .45; cursor: default; }
+
+/* ---------- message comments ---------- */
+.msg-comments { margin-top: 12px; border-top: 1px dashed var(--line-strong); padding-top: 10px; }
+.msg-comments-head { font-size: 12.5px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
+.comment-item {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 13px; margin-bottom: 8px;
+}
+.comment-body { font-size: 15px; line-height: 1.85; white-space: pre-wrap; word-break: break-word; unicode-bidi: plaintext; }
+.comment-meta { display: flex; gap: 12px; align-items: center; margin-top: 7px; font-size: 12px; color: var(--faint); }
+.comment-act { font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 2px 4px; border-radius: 5px; }
+.comment-act:hover { color: var(--olive-deep); background: var(--olive-soft); }
+.comment-act.danger:hover { color: var(--danger); background: var(--danger-soft); }
+.comment-form { margin-top: 4px; }
+.comment-editor { font-size: 15.5px; line-height: 1.85; resize: vertical; }
+
+/* ---------- Sparks collection view ---------- */
+.spark-row { align-items: flex-start; }
+.spark-row .spark-badge { margin-top: 3px; }
+.spark-remove { flex-shrink: 0; }
