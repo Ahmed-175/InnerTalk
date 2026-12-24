@@ -639,15 +639,18 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
   );
 
   /* Shared conversation header (title, topic, breadcrumbs, branch tabs). */
-  const renderWorkspaceHead = () => (
-    <div className="ws-head">
-      <div className="eyebrow">{conv.is_journal || conv.isJournal ? (en ? 'JOURNAL · اليوميات' : 'اليوميات') : en ? 'CONVERSATION' : 'محادثة'}</div>
+  const renderWorkspaceHead = (opts?: { compact?: boolean }) => {
+    const compact = !!opts?.compact;
+    return (
+    <div className={`ws-head${compact ? ' ws-head-compact' : ''}`}>
+      {!compact && <div className="eyebrow">{conv.is_journal || conv.isJournal ? (en ? 'JOURNAL · اليوميات' : 'اليوميات') : en ? 'CONVERSATION' : 'محادثة'}</div>}
       <textarea
         className="ws-title" dir="auto" rows={1} value={title}
         ref={el => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; } }}
         onChange={e => { setTitle(e.target.value); e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`; }} onBlur={saveTitle}
         onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); } }}
       />
+      {!compact && (
       <div className="ws-meta">
         <span>{fmtDate(conv.created_at)}</span>
         <span>·</span>
@@ -662,7 +665,9 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
         <span>·</span>
         <span>{conv.branches.length} {en ? 'branches' : 'فرعًا'} · {conv.branches.reduce((n, b) => n + b.messages.length, 0)} {en ? 'messages' : 'رسالة'}</span>
       </div>
+      )}
 
+      {!compact && (
       <nav className="crumbs" aria-label="breadcrumb">
         {path.map((b, i) => (
           <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -671,15 +676,16 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
           </span>
         ))}
       </nav>
+      )}
 
-      {branch.kind !== 'main' && originMsg && (
+      {branch.kind !== 'main' && originMsg && !compact && (
         <div className="branch-origin">
           <b>{en ? 'Branched from:' : 'تفرّع من رسالة:'}</b> «{excerpt(originMsg.content, 160)}» —{' '}
           {en ? 'exploring here never changes the original line.' : 'الاستكشاف هنا لا يغيّر الخط الأصلي أبدًا.'}
         </div>
       )}
 
-      {(siblingBranches.length > 1 || childBranches.length > 0) && (
+      {(siblingBranches.length > 1 || childBranches.length > 0) && !compact && (
         <div className="branch-tabs">
           {siblingBranches.map(b => (
             <button key={b.id} className={`branch-tab ${b.id === branch.id ? 'active' : ''}`} onClick={() => goToBranch(b.id)}>
@@ -689,7 +695,8 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
         </div>
       )}
     </div>
-  );
+    );
+  };
 
   /* One message renderer shared by the classic thread and the Focus stream:
      chapters, replies, branches, annotations, comments and analysis all look
@@ -1018,7 +1025,7 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
               onScroll={() => computeActiveChapter()}
               aria-label={en ? 'Conversation and live output' : 'المحادثة والمخرجات المباشرة'}>
               <div className="focus-stream-inner">
-                {renderWorkspaceHead()}
+                {renderWorkspaceHead({ compact: true })}
                 {branchChapters.length > 0 && (
                   <div className="focus-chapters" aria-label={en ? 'Chapters' : 'الفصول'}>
                     <span className="focus-chapters-label">{en ? 'Chapters' : 'الفصول'}</span>
@@ -1053,9 +1060,8 @@ export default function ConversationWorkspace({ conv, data, lang, refresh, toast
               </div>
             </section>
 
-            <section className="focus-col focus-editor-col" style={{ background: speakerTint(activeSpeaker?.color, '12') }}>
+            <section className="focus-col focus-editor-col" style={{ background: speakerTint(activeSpeaker?.color, '08') }}>
               <div className="focus-editor-top">
-                <span className="focus-editor-label">{en ? 'Preview editor' : 'محرّر المعاينة'}</span>
                 {renderSpeakerPicker()}
               </div>
               {editingMsg && (

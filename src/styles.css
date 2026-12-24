@@ -663,7 +663,7 @@ input[type='range'] { accent-color: var(--olive); }
    DOM order is [conversation stream, editor]. In RTL a normal flex row puts
    the first child on the physical right, so row-reverse places the stream on
    the LEFT; in LTR a normal row already gives stream LEFT / editor RIGHT. */
-.workspace.focus-mode .ws-main { min-height: 0; }
+.workspace.focus-mode .ws-main { min-height: 0; background: var(--bg); }
 .focus-stage {
   display: flex; flex-direction: row-reverse; flex: 1; min-height: 0;
   background: var(--bg);
@@ -672,105 +672,108 @@ input[type='range'] { accent-color: var(--olive); }
 .focus-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
 .focus-stream {
   overflow-y: auto;
-  --reader-size: 17.5px;
-  border-inline-start: 1px solid var(--line-strong);
+  --reader-size: 18px;
 }
-[dir='ltr'] .focus-stream { border-inline-start: none; border-inline-end: 1px solid var(--line-strong); }
 .focus-stream-inner {
-  max-width: 700px; margin-inline: auto; padding: 16px 24px 32px;
+  max-width: 720px; margin-inline: auto; padding: 22px 40px 56px;
 }
-.focus-stream .ws-title { font-size: 22px; }
-.focus-stream .ws-meta { margin-top: 3px; font-size: 12.5px; }
-.focus-stream .crumbs { margin: 8px 0 0; font-size: 13.5px; }
-.focus-stream .msg-body { line-height: 1.7; }
-.focus-stream .msg-head { margin-bottom: 4px; gap: 7px; }
-.focus-stream .thread { gap: 8px; }
-.focus-stream .message { max-width: 96%; padding: 10px 15px 11px; }
+.focus-stream .ws-head { margin-bottom: 2px; }
+.focus-stream .ws-title { font-size: 22px; line-height: 1.35; padding-bottom: 0; border-bottom-color: transparent; color: var(--ink-soft); }
+.focus-stream .msg-body { line-height: 1.8; }
+.focus-stream .msg-head { margin-bottom: 3px; gap: 7px; font-size: 12px; }
+.focus-stream .sender { font-size: 12px; font-weight: 700; }
+.focus-stream .msg-time { font-size: 11px; color: var(--faint); }
+.focus-stream .speaker-dot { width: 7px; height: 7px; }
+.focus-stream .thread { gap: 10px; margin-top: 6px; }
+.focus-stream .message { max-width: 100%; padding: 8px 2px 10px; border-radius: 0; background: transparent !important; box-shadow: none; border-inline-start: none !important; }
+.focus-stream .message.me,
+.focus-stream .message.myself { background: transparent !important; }
+.focus-stream .message + .message { border-top: 1px solid var(--line); padding-top: 12px; }
+.focus-stream .message.focus-live { padding: 10px 0 14px; border: none !important; border-top: 1px dashed var(--line-strong) !important; }
 .focus-stream .analysis-box { margin-top: 20px; }
 
 /* Chapters strip: a single compact index above the conversation. */
 .focus-chapters {
-  display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
-  margin: 10px 0 9px; padding: 7px 0;
-  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap;
+  margin: 8px 0 14px; padding: 0;
+  border: none;
 }
 .focus-chapters-label {
-  font-size: 11px; font-weight: 700; letter-spacing: .06em;
-  color: var(--muted); margin-inline-end: 4px;
+  font-size: 11px; font-weight: 700; letter-spacing: .04em;
+  color: var(--faint); margin-inline-end: 2px;
 }
 .focus-chapter-pill {
   display: inline-flex; align-items: center; gap: 5px;
-  max-width: 200px; padding: 2px 9px 2px 4px;
-  border: 1px solid var(--line-strong); border-radius: 99px;
-  background: var(--surface); color: var(--ink-soft);
+  max-width: 220px; padding: 2px 8px 2px 3px;
+  border: 1px solid transparent; border-radius: 99px;
+  background: transparent; color: var(--muted);
   font-size: 12.5px; font-weight: 600; line-height: 1.5;
-  transition: background .15s ease, border-color .15s ease;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
 }
 .focus-chapter-pill span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.focus-chapter-pill:hover { border-color: var(--olive); background: var(--olive-soft); }
-.focus-chapter-pill.active { border-color: var(--olive); background: var(--olive-soft); color: var(--olive-deep); }
+.focus-chapter-pill:hover { border-color: var(--line-strong); background: var(--bg-soft); color: var(--ink-soft); }
+.focus-chapter-pill.active { border-color: transparent; background: transparent; color: var(--olive-deep); }
 .focus-chapter-num {
-  width: 18px; height: 18px; flex-shrink: 0; border-radius: 50%;
+  width: 17px; height: 17px; flex-shrink: 0; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  background: var(--bg-soft); color: var(--olive-deep); font-size: 10.5px; font-weight: 700;
+  background: transparent; color: var(--muted); font-size: 10.5px; font-weight: 700;
 }
-.focus-chapter-pill.active .focus-chapter-num { background: var(--olive); color: #fff; }
-[data-theme='dark'] .focus-chapter-pill.active .focus-chapter-num { color: #171a10; }
+.focus-chapter-pill.active .focus-chapter-num { background: var(--olive-soft); color: var(--olive-deep); }
+[data-theme='dark'] .focus-chapter-pill.active .focus-chapter-num { color: var(--olive-deep); }
 
 /* The live draft looks like the message it will become, with a quiet edge. */
 .message.focus-live {
   max-width: 96%;
-  border: 1px dashed var(--olive);
+  border: 1px dashed var(--line-strong);
+  background: transparent;
 }
 .focus-live-badge {
-  font-size: 11px; font-weight: 700; color: var(--olive-deep);
-  background: var(--olive-soft); border-radius: 99px; padding: 1px 8px;
+  font-size: 11px; font-weight: 700; color: var(--muted);
+  background: transparent; border-radius: 99px; padding: 0;
 }
-.focus-live-empty { color: var(--muted); font-size: 13.5px; line-height: 1.7; font-style: italic; }
+.focus-live-empty { color: var(--faint); font-size: 13.5px; line-height: 1.75; font-style: normal; }
 .focus-editing-badge { font-size: 11.5px; font-weight: 700; color: var(--olive-deep); background: var(--olive-soft); border-radius: 99px; padding: 1px 8px; }
 .focus-reply-note { font-size: 11.5px; color: var(--muted); }
 
-/* The editor: quiet paper tinted with the active speaker's colour. */
+/* The editor: a quiet writing pane, tinted gently with the active speaker. */
 .focus-editor-col {
-  background: var(--surface);
+  background: var(--bg);
   transition: background .2s ease;
+  border-inline-start: 1px solid var(--line);
 }
 .focus-editor-top {
   display: flex; flex-direction: column; gap: 6px;
-  padding: 10px 16px 9px; border-bottom: 1px solid var(--line);
-  background: rgba(255, 255, 255, .35);
-}
-[data-theme='dark'] .focus-editor-top { background: rgba(0, 0, 0, .18); }
-.focus-editor-label {
-  font-size: 11.5px; font-weight: 700; letter-spacing: .06em; color: var(--olive-deep);
+  padding: 14px 24px 10px; border-bottom: 1px solid var(--line);
+  background: transparent;
 }
 .focus-editor-col .edit-bar,
 .focus-editor-col .reply-bar,
-.focus-editor-col .pending-row { margin: 8px 14px 0; }
+.focus-editor-col .pending-row { margin: 8px 20px 0; }
 .focus-editor-col .edit-bar,
-.focus-editor-col .reply-bar { padding: 6px 10px; font-size: 13px; }
+.focus-editor-col .reply-bar { padding: 6px 10px; font-size: 13px; background: rgba(255,255,255,.5); }
+[data-theme='dark'] .focus-editor-col .edit-bar,
+[data-theme='dark'] .focus-editor-col .reply-bar { background: rgba(0,0,0,.16); }
 .focus-toolbar {
-  display: flex; align-items: center; gap: 2px; flex-wrap: wrap;
-  padding: 5px 12px; border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 1px; flex-wrap: wrap;
+  padding: 6px 18px; border-bottom: 1px solid var(--line);
 }
 .focus-tool {
-  min-width: 27px; padding: 3px 7px; border-radius: 6px;
-  font-size: 13px; font-weight: 600; color: var(--ink-soft); line-height: 1.4;
+  min-width: 28px; padding: 3px 7px; border-radius: 6px;
+  font-size: 12.5px; font-weight: 600; color: var(--muted); line-height: 1.4;
 }
-.focus-tool:hover { background: rgba(255, 255, 255, .7); color: var(--olive-deep); }
-[data-theme='dark'] .focus-tool:hover { background: rgba(0, 0, 0, .28); }
+.focus-tool:hover { background: rgba(0, 0, 0, .04); color: var(--ink-soft); }
+[data-theme='dark'] .focus-tool:hover { background: rgba(255, 255, 255, .06); }
 .focus-textarea {
   flex: 1; width: 100%; min-height: 120px; resize: none; border: none; outline: none;
-  padding: 12px 20px 16px; background: transparent;
-  font-size: 17.5px; line-height: 1.7;
+  padding: 20px 30px 24px; background: transparent;
+  font-size: 18px; line-height: 1.85;
   color: var(--ink); unicode-bidi: plaintext;
 }
-.focus-textarea::placeholder { color: var(--muted); }
+.focus-textarea::placeholder { color: var(--faint); }
 .focus-editor-foot {
-  margin-top: 0; padding: 8px 14px 10px; border-top: 1px solid var(--line);
-  background: rgba(255, 255, 255, .42);
+  margin-top: 0; padding: 10px 20px 14px; border-top: 1px solid var(--line);
+  background: transparent;
 }
-[data-theme='dark'] .focus-editor-foot { background: rgba(0, 0, 0, .22); }
 .focus-editor-foot .hint { font-size: 12px; color: var(--faint); }
 
 /* speaker chips at the top of the editor */
